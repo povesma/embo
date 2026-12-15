@@ -200,16 +200,6 @@ GitHub, install from the local directory (README Step 1 tip:
 published source: `/plugin marketplace remove embo` then
 `/plugin marketplace add povesma/embo` + `/plugin install embo@embo`.
 
-**Current dogfood setup (2026-11-25).** The installed embo reads the
-`feat-068-start-ux-token-efficiency` worktree, which has the
-`dogfood/0.4-integration` branch checked out: 0.4.0 plus the start-up
-work, task-list shortening, the closing-choice check and the commit and
-push privacy checks (task 018), merged. Feature
-branches stay separate for pull requests; new work lands on its feature
-branch first, then is merged here. Switching the installed copy to a
-plain feature branch drops whatever that branch lacks (the two-row
-status line is not in 0.4.0).
-
 **Testing a branch's plugin from the terminal.** The same switch runs
 from the shell, so the agent can do it without the `/plugin` menu. From
 the repo root, with the branch checked out in a worktree:

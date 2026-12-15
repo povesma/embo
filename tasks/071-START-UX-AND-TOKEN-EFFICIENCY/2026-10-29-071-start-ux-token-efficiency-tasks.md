@@ -64,7 +64,7 @@ PRD and tech-design in this folder. Planned as 068; renumbered because
   dialog, README, memory search or scout; at most 8 status lines, the
   `embo-task-state open` listing, last line `embo:start done`. → suites
   green; a dontAsk run of the dogfood copy succeeded with no denials and
-  nothing refused. Not yet seen: a helper started by boss-of-web.
+  nothing refused. Not yet seen: a helper started by another program.
 
 ## Open
 
@@ -127,12 +127,11 @@ PRD and tech-design in this folder. Planned as 068; renumbered because
     (the `embo-session-state context <id>` design above). Not started.
 
 - [ ] 10.1 Headless start under the Claude Code Bash sandbox (reported
-  by boss-of-web, 2026-12-10, first real helper through herdr). The
-  flow itself worked: no dialog, `embo:start done`, nothing refused by
-  the closing check. But boss runs helpers with the sandbox on
-  (`sandbox.enabled`, `failIfUnavailable`, no unsandboxed commands,
-  `filesystem.denyWrite` = the working folder, `allowWrite` = its own
-  data folder and `~/.local/state/embo`), and every embo program failed
+  2026-12-10 from the first helper session started by another program).
+  The flow itself worked: no dialog, `embo:start done`, nothing refused
+  by the closing check. But with the sandbox on (no unsandboxed
+  commands, the working folder write-protected, `~/.local/state/embo`
+  writable), every embo program failed
   with exit 126 "Operation not permitted" when run from the plugin
   folder (a worktree under `.claude/worktrees/` in the home folder),
   including `git log`/`git diff`, because the capture hook wraps them
@@ -142,8 +141,7 @@ PRD and tech-design in this folder. Planned as 068; renumbered because
   hook must leave commands unwrapped in a headless session (capture
   files under the project's `tmp/` cannot be written there); (3) every
   folder the headless flow writes to (expected: only the session-state
-  folder). Boss waits for these before building its helper start.
-  [verify: manual-run-claude — `claude -p` with boss's sandbox
+  folder). [verify: manual-run-claude — `claude -p` with those sandbox
   settings]
 
 - [ ] 11.0 The scout's "Recommended next" does not follow its stated

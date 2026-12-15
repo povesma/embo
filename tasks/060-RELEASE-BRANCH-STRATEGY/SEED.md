@@ -126,19 +126,8 @@ not committed; their conclusions are below):
      6.10: the six named quoted-text cases are fixed (`86142c7`), but a
      quoted `PATH=`-style grep pattern taken for an environment-variable
      prefix was seen live afterwards and is still open.
-- Never publish: the command-text log and its removal (`c9ac17f`,
-  `8e0d6c1`), the private dogfood-setup note in CLAUDE.md (`c2d4512`),
-  and the rule bench while it depends on a private local service.
-- Feature branches that dogfood was merged into carry its whole history:
-  `feat/070-wrapup-ends-session` held 44 commits not on origin
-  (2026-12-10), `c2d4512` among them. Never push such a branch as is;
-  build each PR from `origin/main`.
-- ~~Before any of those PRs: remove private tool names (the session
-  monitor and the pane driver) from the 061 seed, the 047 research doc
-  and `plugin/statusline.sh`.~~ **Done (2026-11-26, `f896f54`):** also
-  found and scrubbed in three more files the same sweep missed on
-  first pass — `plugin/statusline.test.sh`, the 047 PRD/tasks/
-  tech-design docs, and `tools/rule-bench/README.md`.
+- Feature branches that dogfood was merged into carry its whole history.
+  Never push such a branch as is; build each PR from `origin/main`.
 - Local `main` was fast-forwarded to the dogfood tip; after the squash
   merge it no longer matches `origin/main`. It is never pushed; reset it
   to `origin/main` when convenient.
