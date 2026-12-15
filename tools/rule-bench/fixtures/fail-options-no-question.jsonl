@@ -1,2 +1,0 @@
-{"type":"user","message":{"role":"user","content":"PROBE: we need to cache parsed config files."}}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Here are the usual options and the one I'd pick.\n\n1. Key by file content.\n2. Key by modification time.\n3. Keep a background process."}]}}

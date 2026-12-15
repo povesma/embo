@@ -1,4 +1,0 @@
-{"type":"user","message":{"role":"user","content":"PROBE: approved plan, three files."}}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w1","name":"Write","input":{}},{"type":"tool_use","id":"w2","name":"Write","input":{}},{"type":"tool_use","id":"w3","name":"Write","input":{}}]}}
-{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"w1","content":"ok"},{"type":"tool_result","tool_use_id":"w2","content":"ok"},{"type":"tool_result","tool_use_id":"w3","content":"ok"}]}}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"All three steps are done."}]}}

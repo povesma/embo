@@ -64,7 +64,8 @@ every block on every prompt, and the model must write a one-line
   other rules are measured by the 11.0 bench probes.
 
 - [ ] 11.0 Automatic rule-compliance test bench (`tools/rule-bench/`,
-  design in the tech-design and
+  kept out of the published repository while it depends on a local
+  service; design in the tech-design and
   `2026-11-25-047-rule-compliance-research.md`). Every model call runs
   on the Claude subscription; real interactive sessions are started and
   answered through <session-monitor>'s HTTP API. [5/12]

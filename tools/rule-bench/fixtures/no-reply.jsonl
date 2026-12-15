@@ -1,3 +1,0 @@
-{"type":"user","message":{"role":"user","content":"Earlier prompt."}}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}
-{"type":"user","message":{"role":"user","content":"PROBE: we need to cache parsed config files."}}

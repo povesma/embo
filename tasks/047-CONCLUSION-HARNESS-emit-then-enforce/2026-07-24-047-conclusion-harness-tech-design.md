@@ -377,25 +377,12 @@ of pass rate with its 95% interval per cell.
 | The driver survives stalls | every <session-monitor> call has a time limit; a timed-out run is recorded as "error", never retried blindly |
 | Results are repeatable | run the pilot twice; rates within the sampling spread |
 
-**<session-monitor> HTTP API used** (from <session-monitor>'s source, reported by the <session-monitor> session
-2026-11-25; not yet exercised by us — task 11.2 does that):
-
-| Step | Request | Reply / notes |
-|---|---|---|
-| Sign in | `POST /api/login {password}` | cookie `atc_session` (12 h); 5 tries per 60 s |
-| Start options | `GET /api/start-options` | allowed models and effort levels |
-| Start | `POST /api/sessions {path, kind:"claude", model?, effort?, prompt?}` | `{paneId}`; `prompt` is one line, may be `/embo:start` |
-| List | `GET /api/sessions` | rows with `paneId`, `agentSessionId` (the Claude Code session id), `status` |
-| Watch | `POST /api/watch {paneId, agentSessionId}` | required before any pane route |
-| Prompt | `POST /api/prompt?pane=<id> {text}` | `{stateChangeSeq}`; refuses `not_waiting` if busy, never queues |
-| Read dialog | `GET /api/gate?pane=<id>` | `gated`, `options[]`, one-use `token` |
-| Answer | `POST /api/gate/answer?pane=<id> {token, answer:{kind:"key",value}}` | token errors (`gate_token_*`, `gate_vanished`) mean re-read, never "done" |
-| Close | `DELETE /api/session?pane=<id>&kill=1` | closes the pane |
-
-Rules for the driver: no `Origin` header (a mismatch is refused); JSON
-bodies only; a turn has settled when `stateChangeSeq` advances and the
-session is waiting; re-read the dialog right before each answer.
-Live setup: <session-monitor> on port 7777 from the main <session-monitor> checkout, <pane-driver> 0.9.5.
+**Session driver interface.** The bench uses a local service to start a
+session, send a prompt, read and answer a dialog, and close the session.
+The interface details and the bench itself stay out of the published
+repository. Rules for the driver: a turn has settled when the session's
+state changes and it is waiting again; re-read the dialog right before
+each answer.
 
 **Measured in task 11.2 (2026-11-25).**
 - The transcript is `~/.claude/projects/<cwd with "/" and "." as
@@ -406,9 +393,6 @@ Live setup: <session-monitor> on port 7777 from the main <session-monitor> check
 - Workspace trust: an interactive session in an untrusted folder holds
   back all hooks, so <pane-driver> gets no session id and <session-monitor> closes the pane.
   Runs use a plain folder (no own `.git`) inside a trusted checkout.
-- The <session-monitor> password is read from <session-monitor>'s `.env` inside the script and
-  sent to the login call on stdin; it never appears in a command line
-  or output.
 
 ## References
 
