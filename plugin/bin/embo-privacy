@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# embo-privacy — runs the repository privacy checker
+# (lib/privacy-policy-lib.sh) as one plain command, so commands and
+# permission rules can call it without sourcing anything.
+#
+#   embo-privacy report            one line: policy, remote visibility/fork, hooks
+#   embo-privacy install-hooks     install the pre-commit/pre-push hooks
+#   embo-privacy hook-state        installed | missing | changed | outside | no-repo
+#   embo-privacy check-commit      check the staged changes
+#   embo-privacy check-push --remote <name> [--range A..B] [--new <sha>]
+#                [--message <text>] [--message-file <path>]
+#   embo-privacy fix-gitignore     move .gitignore entries naming private
+#                                  structure to the local exclude file
+#   embo-privacy scan-history [range]  search existing commits (manual)
+#   embo-privacy -C <dir> <mode> ...   any mode, run in repository <dir>
+#
+# Exit codes: 0 pass, 1 refused (findings on stdout), 2 internal error.
+
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=../lib/privacy-policy-lib.sh
+. "$here/../lib/privacy-policy-lib.sh" || exit 2
+
+usage() {
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+}
+
+if [ "${1:-}" = -C ]; then
+  cd "${2:-}" 2> /dev/null || { echo "embo-privacy: cannot enter ${2:-}" >&2; exit 2; }
+  shift 2
+fi
+
+case "${1:-}" in
+  report) ppl_report_repo_start ;;
+  install-hooks) ppl_install_hooks ;;
+  hook-state) ppl_hook_state ;;
+  check-commit) ppl_check_commit ;;
+  check-push)
+    shift
+    ppl_check_push "$@" ;;
+  fix-gitignore)
+    ppl_read_policy || exit 0
+    ppl_check_gitignore --fix ;;
+  scan-history)
+    shift
+    ppl_scan_history "$@" ;;
+  *)
+    usage
+    exit 2 ;;
+esac

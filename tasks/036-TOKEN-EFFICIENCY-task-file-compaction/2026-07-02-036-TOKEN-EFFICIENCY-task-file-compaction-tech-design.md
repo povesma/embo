@@ -6,43 +6,44 @@
 
 ---
 
-## Compaction Rule (Validated)
+## Compaction Rule: current state only
 
-Three subagent passes over completed task files (030, 031, 032) produced a
-consistent finding: the candidate rule classifies the two dominant populations
-correctly (process-narration subtask bodies → discard; outcome `→` lines with
-decisions/findings/verification results → retain), but all three flagged the
-same gap: **mixed-content lines** — a single `→` block that opens with a
-retained element (finding, decision, constraint) but also contains narration
-of follow-up action or framing.
+A task list holds the current state; git holds the history. The rule
+rewrites a list into a fixed shape instead of trimming lines.
 
-**Retain/discard splits measured:**
-- 032 (428 lines, 329 non-blank): ~54% retain, ~46% discard
-- 031 (151 lines, 108 non-blank): ~48% retain, ~52% discard
-- 030 (171 lines, 118 non-blank): ~61% retain, ~39% discard
+**Why the shape, not a line filter.** The earlier rule kept or dropped
+single lines under `[X]` items and never touched anything else; when
+tested it took a file from 114 to 100 lines. A manual cut of 12 task
+lists (2026-11-24) found most of the length elsewhere: boilerplate
+sections ("Relevant Files", "Notes", "TDD Planning", "Estimation"), the
+instructions of finished subtasks, superseded items kept "for history",
+attempt logs, story headers repeating their subtasks, and stale `[~]`
+markers. With the shape, 4,073 lines became 635 (−84%) with no open item
+lost. Cost: `impl.md` grows by about 80 tokens for the write-time part.
 
-Average: ~54% retained. Combined with the 79% reduction from the original
-report (a fully completed file), this suggests the rule achieves the ≥70%
-target on files that are complete or near-complete.
+**The rule** (copied into `/embo:wrapup`; `/embo:impl` carries the
+write-time part):
 
-**Validated compaction rule (refined from candidate):**
-
-> **Retain** a line if it states: a decision (what was chosen and why),
-> a constraint (what must remain true), an unexpected finding (something
-> discovered that was not anticipated), or a verification result (what ran
-> and what the outcome was).
+> Target shape, in order: (1) title and one or two lines on what the
+> feature is and where its code lives; (2) **Facts to keep** —
+> constraints, gotchas and verified behaviour a future change must
+> respect, one bullet each, lifted out of old notes before they are
+> deleted; (3) **Decisions** — only those still in force, each with its
+> reason in one or two lines; (4) **Done** — one line per finished story
+> or group: what works now and the result; (5) **Open** — every `[ ]`
+> and `[~]` item: what is left and the one fact needed to do it.
 >
-> **Discard** if the line describes: the process by which something was
-> done (how a file was moved, how a command was invoked), a step that was
-> superseded by a later outcome (TDD red phases, bug-found states that were
-> then fixed), or procedural scaffolding with no lasting meaning.
+> Delete everything else: boilerplate sections, instructions of finished
+> work, attempt histories, superseded or struck-through items, private
+> details (session IDs, private paths, names of private services).
 >
-> **Mixed lines** (a line containing both retained and discarded content):
-> retain if the decision/finding/constraint/verification content is the
-> primary substance; discard only the trailing narration. When in doubt,
-> retain — a false discard costs more than a false retain.
-
-This rule is ≤6 lines and is ready to paste into command files.
+> Safety: count open items before and after; each one removed must be
+> merged into another open item or shown finished by evidence already in
+> the file, and the report says which. Story headers with listed
+> subtasks are not separate items. Rewrite only files git tracks; save an
+> untracked file's original under `tmp/` first.
+>
+> Idempotent: a file already in this shape is left unchanged.
 
 ---
 
@@ -143,12 +144,11 @@ the next session resumes from the docs, not from conversation memory.
 3. **Compact each modified task file**
    For each file:
    - Read it.
-   - Apply the validated compaction rule to completed subtasks only
-     (subtasks marked `[X]`). Open (`[ ]`) and in-progress (`[~]`) subtask
-     bodies are never touched.
-   - Show the user a before/after diff summary: "N lines → M lines in
-     `tasks/xxx-tasks.md`". Ask for confirmation before writing.
-   - On confirmation: write the compacted version.
+   - Count open items, rewrite the file into the compaction rule's shape,
+     count again. Every open item stays, is merged into another, or is
+     shown done by evidence already in the file.
+   - Write without asking (the change is in git); report "N lines → M
+     lines", open items before → after, and where each removed one went.
 
 4. **Surface uncommitted work**
    Run `git diff --stat HEAD`. If non-empty, list the modified files and

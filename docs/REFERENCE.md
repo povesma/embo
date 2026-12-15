@@ -155,7 +155,7 @@ deliberately denies — on a protected branch or a protected push target.
 |------|-------|---------|---------|
 | `context-guard.sh` | `UserPromptSubmit` | Warns when context window is ≥ threshold before new dev work | `CONTEXT_GUARD_THRESHOLD=101` in `settings.json` env |
 | `behavioral-reminder.sh` | `UserPromptSubmit` | Injects rule-tag reminders; targeted on criticism, implementation, git requests | `BEHAVIORAL_REMINDER_DISABLED=1` in `settings.json` env |
-| `approve-compound.sh` | `PreToolUse` (Bash) | Auto-approves a Bash command when every subcommand (after stripping redirects/env/wrappers, splitting on `&& \|\| ; \| &`) already matches your `permissions.allow` and none matches `deny`. Falls through to the normal prompt on anything unparseable; never overrides `deny` or protected-dir checks | Remove the `PreToolUse` matcher |
+| `approve-compound.sh` | `PreToolUse` (Bash) | Auto-approves a Bash command when every subcommand (after stripping redirects/env/wrappers, splitting on `&& \|\| ; \| &`) already matches your `permissions.allow` and none matches `deny`. Also approves embo's own read-only start-up commands, `embo-privacy report` and `embo-next rank`, without an allow rule; add a `deny` rule to block them. Falls through to the normal prompt on anything unparseable; never overrides `deny` or protected-dir checks | Remove the `PreToolUse` matcher |
 | `main-branch-guard.sh` | `PreToolUse` (`Edit\|Write\|NotebookEdit\|Bash`) | Refuses edits and history mutations while a protected branch (`main`/`master`) is checked out, and refuses pushes targeting a protected ref from anywhere; also nudges when the branch does not match the active task. Modes come from the profile (`protected_branch_mode`, `branch_task_mode`: `block`/`warn`/`off`). This is the one hook that deliberately denies (fails open only on internal error). **Best-effort**: Bash is Turing-complete, so wrapped or scripted forms can evade it — pair it with remote branch protection, the real backstop | Set the modes to `off` in your profile, or remove the `PreToolUse` matcher |
 | `embo-capture.sh` | (helper, not a registered hook) | Output capture wrapper: approved commands are rewritten through it; full output saved to `tmp/cap/`, small output inline, large output a preview + `[embo-capture]` marker (path + real exit code). Filter-tail pipelines are decomposed (see below) | Remove the `approve-compound.sh` registration |
 | `embo-telemetry-start.sh` | `SessionStart` | Records the session start time (epoch) for duration tracking | Remove the `SessionStart` entry |
@@ -171,6 +171,7 @@ operation, add to `permissions.allow` in `~/.claude/settings.json`
 ```json
 "Bash(rlm_repl *)",
 "Bash(embo-task-state *)",
+"Bash(embo-next *)",
 "Bash(bash */hooks/embo-capture.sh *)",
 "Bash(bash */hooks/fix-hooks.sh *)"
 ```
@@ -208,6 +209,22 @@ whose every segment already matches *your* rules. `$(...)`, backticks,
 heredocs, backgrounded (`&`) and interactive commands (`ssh`, `vim`,
 `sudo`, …) are never auto-wrapped; unparseable commands fall back to the
 normal prompt.
+
+### Shape guard (part of `approve-compound.sh`)
+
+Independently of the allow/deny matching above, the same hook refuses
+("embo shape guard: …") a handful of command *shapes* outright: command
+substitution, a nested shell, a loop, an environment-variable prefix,
+and `/dev/null` as an argument.
+
+A path outside the project (an absolute path, a `~` path, a `../`
+climb) is **not** refused. Claude Code's own permission flow decides
+such a command: it runs when your allow rules cover it, otherwise you
+answer the normal permission dialog in the session.
+
+Disable the whole shape guard (not recommended — this also drops the
+command-substitution/loop/env-prefix checks) with
+`EMBO_SHAPE_GUARD_DISABLED=1` in `settings.json` env.
 
 ### Filtered pipelines
 
@@ -271,14 +288,44 @@ PreToolUse hook approach was attempted and abandoned (it broke Shift+Tab
 
 ## Statusline
 
-`statusline.sh` shows live session info:
+`statusline.sh` shows live session info across **two rows** — the long
+items (path, branch) get row 1 so they never push the metrics off-screen:
 
 ```
-~/AI/my-project | feature/my-branch | Sonnet 4.6 | 30K/200K $0.072 | ctx 6% | mem:2m | 09:32:39
+~/AI/my-project | feature/my-branch
+embo:▶ | Sonnet 4.6 | 30K/200K $0.072 | ctx 6% | mem:2m | 09:32:39
 ```
 
-path | git branch | model | used/total context | cost | context % |
-claude-mem freshness | time.
+### Output format contract (for external consumers)
+
+The output is colored human-readable text (ANSI escape codes), not a data
+feed. A program consuming it should strip ANSI codes, then split each row
+on the literal ` | ` separator. The layout is stable:
+
+- **Row 1 — identity:** `<path> | <branch>`
+  - `<path>`: working directory, home-abbreviated (`~/…`).
+  - `<branch>`: current git branch. **Omitted entirely (no empty field)
+    when not in a git repo** — row 1 is then just the path.
+- **Row 2 — metrics:** `embo:<stage> | <model> | <used>/<total> $<cost> | ctx <pct>% | mem:<freshness> | <HH:MM:SS>`
+  - `embo:<stage>` leads the row so `<model>` is flanked by a pipe on
+    **both** sides (`| model |`) — a consumer matching model with a
+    both-sides-pipe regex keeps working.
+  - `embo:<stage>`: session stage — `?` not started (no state file or
+    phase `new`), `▶` started, `✓` wrapped up. Degrades to `?` on any
+    read error or an unsafe session id. Glyphs may fall back to text in
+    a terminal that cannot render them.
+  - `<model>`: model display name, pipe-flanked.
+  - `<used>/<total>`: context tokens used / window size, short form
+    (`30K`, `200K`); `?` when unknown.
+  - `mem:<freshness>`: see below.
+
+Stability contract: row order, the ` | ` separator, and each segment's
+position are stable. New segments are appended within their row, never
+inserted mid-row, so a positional parser keeps working. An opt-in
+**machine-readable (JSON) output mode** is possible if a consumer of
+embo's plugin statusline appears, but none is known today (the one
+checked parses Claude Code's own TUI footer, a different line), so it is
+deferred rather than built.
 
 The `mem:` segment = minutes since the most recent claude-mem
 observation, traffic-light colored: green ≤10 min, yellow 11–30,

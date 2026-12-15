@@ -34,8 +34,8 @@ trap 'rm -rf "$TMP"' EXIT
 # ---- 4.1 minimal fixture code.json ----
 # The fields the jq program reads: name, description, observation_types
 # (6 entries), prompts.{recording_focus,type_guidance,skip_guidance}.
-# type_guidance must contain the literal "EXACTLY one of these 6 options"
-# for the sub() to fire.
+# type_guidance must contain "one of these <N> options" for the sub() to
+# fire.
 cat > "$TMP/code.json" <<'JSON'
 {
   "name": "Code Development",
@@ -87,6 +87,21 @@ assert_eq "recording_focus covers indirect corrections" "true" "$RF_INDIRECT"
 RF_RULE="$(jq -r '.prompts.recording_focus | contains("GENERAL RULE")' "$OUT")"
 assert_eq "recording_focus asks for the general rule" "true" "$RF_RULE"
 
+# ---- 4.2b the count in type_guidance is raised by one, whatever it is ----
+# claude-mem adds observation types between versions (6, then 9), so the
+# transform must not depend on one literal count.
+jq '.observation_types += [{"id":"security_alert"},{"id":"security_note"},{"id":"sensitive"}]
+    | .prompts.type_guidance = "**type**: MUST be EXACTLY one of these 9 options (no other values allowed):"' \
+  "$TMP/code.json" > "$TMP/code9.json"
+OUT9="$TMP/code-embo9.json"
+jq -f "$JQ_PROG" "$TMP/code9.json" > "$OUT9" 2>/dev/null
+assert_eq "9-type mode: 10 observation types after transform" "10" \
+  "$(jq '.observation_types | length' "$OUT9" 2>/dev/null)"
+assert_eq "9-type mode: type_guidance says 10 options" "true" \
+  "$(jq -r '.prompts.type_guidance | contains("one of these 10 options")' "$OUT9" 2>/dev/null)"
+assert_eq "9-type mode: type_guidance no longer says 9 options" "false" \
+  "$(jq -r '.prompts.type_guidance | contains("9 options")' "$OUT9" 2>/dev/null)"
+
 # ---- 4.3 run against the actually-installed code.json ----
 CM_DIR="$HOME/.claude/plugins/cache/thedotmack/claude-mem"
 if [ -d "$CM_DIR" ]; then
@@ -101,11 +116,17 @@ if [ -d "$CM_DIR" ]; then
       "$EXPECT_N" "$(jq '.observation_types | length' "$REAL_OUT" 2>/dev/null)"
     assert_eq "installed transform has correction type (v$VER)" "true" \
       "$(jq '[.observation_types[].id] | contains(["correction"])' "$REAL_OUT" 2>/dev/null)"
-    # The guidance sub() must actually fire: the shipped text says "6
-    # options" today. If a future version changes that wording, this
-    # fails loud (the new type would be inert without the guidance edit).
-    assert_eq "installed transform rewrote guidance to 7 options (v$VER)" "true" \
-      "$(jq -r '.prompts.type_guidance | contains("7 options")' "$REAL_OUT" 2>/dev/null)"
+    # The guidance sub() must actually fire: the shipped text says "one
+    # of these <N> options". If a future version changes that wording,
+    # this fails loud (the new type would be inert without the guidance
+    # edit).
+    REWROTE="$(jq -r --arg n "$EXPECT_N" \
+      '.prompts.type_guidance | contains("one of these \($n) options")' "$REAL_OUT" 2>/dev/null)"
+    assert_eq "installed transform rewrote guidance to $EXPECT_N options (v$VER)" "true" "$REWROTE"
+    if [ "$REWROTE" != "true" ]; then
+      printf '  installed type_guidance (v%s), which the transform must match:\n' "$VER"
+      jq -r '.prompts.type_guidance' "$REAL"
+    fi
   else
     printf 'SKIP: installed code.json not found at %s\n' "$REAL"
   fi

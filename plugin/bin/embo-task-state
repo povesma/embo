@@ -104,6 +104,26 @@ cmd_clear() {
   rm -f "$path"
 }
 
+# open [root]: one line per task list under <root>/tasks with open items,
+# newest first, at most 10 — the task state for a start with no subagent.
+cmd_open() {
+  local root="${1:-}" f rel todo wip n=0
+  [ -n "$root" ] || root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  if [ -d "$root/tasks" ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      todo="$(grep -cE '^[[:space:]]*- \[ \]' "$f" 2>/dev/null)"
+      wip="$(grep -cE '^[[:space:]]*- \[~\]' "$f" 2>/dev/null)"
+      [ $(( ${todo:-0} + ${wip:-0} )) -gt 0 ] || continue
+      rel="${f#"$root"/}"
+      printf '%s [ ]=%s [~]=%s\n' "$rel" "${todo:-0}" "${wip:-0}"
+      n=$((n + 1))
+      [ "$n" -lt 10 ] || break
+    done < <(find "$root/tasks" -type f -name '*-tasks.md' -exec ls -t {} + 2>/dev/null)
+  fi
+  [ "$n" -gt 0 ] || printf 'no open task lists\n'
+}
+
 main() {
   local cmd="${1:-}"
   [ "$#" -gt 0 ] && shift
@@ -111,7 +131,8 @@ main() {
     set)   cmd_set "$@" ;;
     get)   cmd_get "$@" ;;
     clear) cmd_clear "$@" ;;
-    *) die "usage: embo-task-state {set <session_id> <task_number>|get <session_id>|clear <session_id>}" ;;
+    open)  [ "$#" -le 1 ] || die "usage: embo-task-state open [root]"; cmd_open "$@" ;;
+    *) die "usage: embo-task-state {set <session_id> <task_number>|get <session_id>|clear <session_id>|open [root]}" ;;
   esac
 }
 

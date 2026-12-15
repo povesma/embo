@@ -253,6 +253,12 @@ of resetting to zero every morning.
 
 ## Principles
 
+embo exists to make development faster than working without it. Every
+command, rule and check is judged by that: if it costs the developer
+more time or attention than it saves, it is wrong. The agent decides
+what it can decide, and asks only when the work cannot go on without the
+developer.
+
 Two invariants shape every embo command:
 
 - **Replayable docs tree.** The *docs tree* — the per-task planning
@@ -285,6 +291,7 @@ Two invariants shape every embo command:
 | Planning | `/embo:check` | Audit task completion status |
 | Development | `/embo:impl` | Implement subtasks one at a time, evidence-gated |
 | Development | `/embo:git` | Commit/PR messages, styles, and one-shot `deliver` |
+| Development | `/embo:privacy-scan` | Search existing commit history for private content already published (manual) |
 | Development | `/embo:worktree` | Open, list, or clean up a parallel worktree sharing this repo's index and memory |
 | Development | `/embo:wrapup` | Session-end idempotency check: untracked work to docs, evidence compacted, uncommitted changes surfaced |
 | Research | `/embo:research:examine` | Independent two-pass critique of a decision or doc → reconciled recommendation |
@@ -440,9 +447,130 @@ server connected; the pre-flight checks it and refuses to start if it is
 not, rather than running a silently halved review.
 
 **Cost.** A baseline run is three authoring phases plus six review passes
-(two per phase) — nine spawned agents. Replay rounds are the dominant
-multiplier: each round that a significant finding triggers re-runs an
-affected phase, up to `round_cap`. Budget it by `budget.max_agents`.
+(two per phase) — nine spawned agents. Measured on a real feature: with
+Opus authors, **572k subagent tokens, 9 agents, ~51 min**; with Sonnet
+authors, **506k tokens, 10 agents** (one replay). The cheaper author saved
+only 12%, so the six review passes dominate, not authoring. Replay rounds are the main multiplier: each round re-runs an
+affected phase up to `round_cap`. Budget it by `budget.max_agents`.
+
+## Privacy checks for commits and pushes
+
+A push cannot be taken back, so embo can check every commit and push
+against a per-repository **privacy policy** before anything leaves the
+machine.
+
+**Where the policy lives.** In the repository's own git folder, at
+`.git/embo/privacy-policy.conf` (the shared folder, so every worktree
+uses the same one). Git never tracks that folder, so the policy cannot
+be committed by accident. With no policy, embo says so in one line and
+checks nothing — it never blocks work for a missing or malformed
+policy; a bad line is reported by its line number and skipped.
+
+**Policy format.** Only the fenced `privacy-policy` block is read;
+anything outside it is free-form notes:
+
+````text
+```privacy-policy
+visibility: private
+allowed-remotes:
+  - git@github.com:me/app.git
+author-email: ^me@example\.com$
+commit-hashes: report
+never-publish:
+  - notes/
+  - config/local.yaml
+private-terms:
+  - project-(alpha|beta)
+```
+````
+
+| Key | Meaning |
+|---|---|
+| `visibility` | `public` or `private`; a push is refused when the host reports another visibility |
+| `allowed-remotes` | the only push URLs allowed, matched after rewrite rules; an entry ending in `/` is a prefix |
+| `author-email` | extended regex the author address must match (whole address, case-insensitive) |
+| `commit-hashes` | `report` (default) or `block` for full 40-character commit hashes in added lines |
+| `never-publish` | paths that must never be committed: a folder ending in `/`, or an exact file; no globs |
+| `private-terms` | extended regexes, case-insensitive, checked in added lines and in messages |
+
+A commit is checked for never-publish paths, a fixed list of secret
+formats, private terms, home-folder paths, commit hashes and the author
+address. A push is also checked for an allowed remote, the remote's
+live visibility, and every commit it sends. Findings name the file,
+the check and the line — never the matched text.
+
+**Allow-list.** A reviewed match that is fine to publish goes in
+`.git/embo/allowlist.conf`, one tab-separated line per entry: file,
+check, SHA-256 of the matched line, date (`YYYY-MM-DD`), reason.
+
+**The git hooks.** `/embo:init` offers to install `pre-commit` and
+`pre-push` hooks; nothing is installed without your choice. An existing
+hook is kept and runs first. Inside Claude Code (the plugin puts
+`embo-privacy` on its `PATH`; your own terminal does not have it) you
+can check or install them directly:
+
+```bash
+embo-privacy hook-state      # installed | missing | changed | outside
+embo-privacy install-hooks
+```
+
+**Searching old history.** `/embo:privacy-scan` walks commits that
+already exist (all of them by default) and reports each finding with
+its full commit hash, for the session only. More pushes cannot undo a
+leak; the command explains the host-support route instead.
+
+**The Claude Code layer.** Independently of the git hooks, embo checks
+every commit, push and publishing `gh` command the agent (or a
+subagent) runs, and refuses commands that would switch the check off
+or go around it: `--no-verify`, changing `core.hooksPath`, pointing a
+remote at a URL not on the allowed list, `gh repo create --push`,
+`gh api` writes, and `curl`/`wget` calls to a code host's API. It
+reads only the command text, so the git hooks stay the authoritative
+layer; an error in this layer allows the command with a note.
+`/embo:git deliver` runs the same checks itself before each of its
+steps and stops (exit 10) on a refusal, saying what was already done.
+
+> [!WARNING]
+> **Without the hooks, pushes from your own terminal are not checked.**
+> The hooks are the only layer that sees a `git push` typed outside
+> Claude Code. Declining them, or skipping them with `--no-verify`,
+> leaves those pushes unchecked.
+
+### Choosing what to work on next
+
+Every "what next" menu (`/embo:start`, and `/embo:impl` when a story
+or task ends) is ordered by the `embo-next rank` script, not by the
+model's judgment, and each option says why it is there. The order:
+
+1. a **coordinator's** list, if the project declares one;
+2. tasks you **name** in the session;
+3. **declared priority** in the task list's header;
+4. **inferred**: a task that blocks another open task, then work
+   already started, then the most recently committed.
+
+Declare priorities in a task list's header (all optional):
+
+```markdown
+**Priority**: high | medium | low
+**Why**: unblocks the release
+**Blocks**: 068, 070
+```
+
+A program that coordinates several sessions can steer the order. Add
+one line to the project's `CLAUDE.md`:
+
+```text
+embo-coordinator-priorities: path/to/priorities.json
+```
+
+The file is a JSON list, best first:
+`[{"task": "070", "reason": "release blocker"}]`. embo only reads it.
+
+The task you pick and its reason are recorded in `tmp/embo-next/`
+(git-ignored) and written into that task list as a `**Why next**` line
+by `/embo:wrapup` — including picks from a session that ended without
+wrap-up. Add `Bash(embo-next *)` to `permissions.allow` to run it
+without prompts.
 
 ## Behavioral rule reminders
 

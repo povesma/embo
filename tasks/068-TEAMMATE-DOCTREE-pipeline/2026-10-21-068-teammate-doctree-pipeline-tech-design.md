@@ -763,8 +763,11 @@ script holds the loop. Stages do all file I/O (A4).
   a pure function over the documents:
   - every FR in the PRD maps to at least one acceptance criterion;
   - every FR appears in the tech-design's verification table;
-  - every `file:line` citation in any document resolves to a real file
-    and line;
+  - every `file:line` citation in the tech-design and in the PRD's
+    evidence file resolves to a real file and line (PRDs carry no code
+    locations — see the planning-document-quality PRD, stories 4–5);
+  - every `[verified C-n]` claim ID in the PRD has a row with a source in
+    the PRD's evidence file;
   - every `AMEND` record carries resolvable `evidence` (D7 condition 1)
     and a `section` matching a real heading or requirement ID;
   - no open finding of `severity: infeasible` references a PRD
@@ -777,6 +780,30 @@ script holds the loop. Stages do all file I/O (A4).
   disagreement. They live in `doctree-lib.sh` so both orchestration
   paths share one definition, and they are the feature's most testable
   surface.
+
+  **Status correction (2026-11-23):** the gates are defined and tested,
+  but no run executes them. Only `plugin/lib/doctree-lib.test.sh` calls
+  them; `plugin/workflows/doctree.js` mirrors only the AMEND validator,
+  and neither `plugin/commands/doctree.md` nor
+  `plugin/agents/doctree-phase.md` loads `doctree-lib.sh`. This is the
+  same "tested but disconnected" failure recorded at the end of the task
+  list.
+
+  **How the gates are executed** (amendment, 2026-11-23). A workflow
+  script cannot run shell commands, so the gates split by input:
+  - *Document gates* (FR→criterion, FR in verification table,
+    citations, claim evidence) run through `embo-doccheck`, the shared
+    checker also used by `/embo:prd` and `/embo:tech-design`. On the
+    workflow path, after each phase the workflow spawns a gate-runner
+    agent whose only tool is Bash, limited to `embo-doccheck *`. It
+    returns, per gate, the command, its exit code and the failing lines,
+    in a fixed schema; it makes no judgement. The workflow turns each
+    non-zero exit into a high finding. On the fallback path the lead
+    runs `embo-doccheck` directly.
+  - *Run-data gates* (AMEND grounded, no open infeasible, decisions
+    taken) are pure functions over the run's own JSON. They are mirrored
+    in `doctree.js`, as the AMEND validator already is, with a parity
+    test against the shell definitions.
 
 - **D9 — phase output reaches the main session as a digest** [NFR-3].
   A phase's return value is a fixed-shape block, not the document:
@@ -1064,7 +1091,8 @@ in the model.
 | FR-5 reviewer is not the author | `code-only` | — | reviewers are `examine-advisor`, phases are `doctree-phase`; distinct definitions |
 | FR-5 findings attributed + severity | `code-only` | — | reviewer output carries severity; orchestrator records phase + origin |
 | FR-5 different lenses | `code-only` | — | `pass=research` uses NotebookLM, `pass=internal` is barred from it (`examine-advisor.md:78-80`) |
-| FR-5 deterministic gates | `auto-test` | unit | each of D13's six gates passes on a good fixture and fails on a seeded-bad one — the most mechanically testable surface in the feature |
+| FR-5 deterministic gates | `auto-test` | unit | each of D13's seven gates passes on a good fixture and fails on a seeded-bad one — the most mechanically testable surface in the feature |
+| FR-5 gates executed by a run | `manual-run-claude` | integration | a doc-tree run on a seeded-bad document reports each failing gate as a high finding; the run log shows the gate-runner's `embo-doccheck` commands and exit codes |
 | FR-6 evidence required | `auto-test` | unit | an `AMEND` with absent or unresolvable evidence is rejected, and the target document is unchanged |
 | FR-6 revert path | `auto-test` | unit | `prior_state` restores the section verbatim |
 | Success metric 4 (no open infeasible finding) | `auto-test` | unit | the gate reports a seeded `severity: infeasible` finding against an FR |

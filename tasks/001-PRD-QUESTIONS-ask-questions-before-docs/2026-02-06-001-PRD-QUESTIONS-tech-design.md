@@ -1,8 +1,10 @@
-# 001-PRD-QUESTIONS: Mandatory Question Resolution - Technical Design
+# 001-PRD-QUESTIONS: Planning Document Quality - Technical Design
 
-**Status**: Implemented
+**Status**: Stories 1–3 implemented; stories 4–5 designed (see
+"Amendment: Stories 4–5" below), not implemented
 **PRD**: [001-PRD-QUESTIONS-prd.md](2026-02-06-001-PRD-QUESTIONS-prd.md)
 **Created**: 2026-02-06
+**Amended**: 2026-11-23
 
 ---
 
@@ -18,21 +20,21 @@ history. Users can skip if all is clear, but must explicitly confirm.
 **Discovered Patterns**:
 
 Commands follow consistent structure:
-- Markdown files in `.claude/commands/rlm-mem/plan/`
+- Markdown files in `plugin/commands/`
 - Use numbered "Process" sections (Step 1, Step 2, etc.)
 - Mix Bash commands (RLM REPL) with tool calls (claude-mem MCP)
 - Include document templates in markdown code blocks
 - End with "Final Instructions" checklist
 
 **Relevant Files**:
-- `.claude/commands/rlm-mem/plan/prd.md` (361 lines)
+- `plugin/commands/prd.md` (361 lines)
   - Current flow: Gather → Search mem → RLM → Synthesize → Save
   - Has "Open Questions" section in template (line 202-206)
-- `.claude/commands/rlm-mem/plan/tech-design.md` (271 lines)
+- `plugin/commands/tech-design.md` (271 lines)
   - Current flow: Load context → RLM discovery → Learn history → Synthesize →
 Save
   - Has "Open Questions" section in template (line 226-228)
-- `.claude/commands/rlm-mem/plan/tasks.md` (1237 lines, simpler structure)
+- `plugin/commands/tasks.md` (1237 lines, simpler structure)
   - May have unclear requirements from upstream
 
 **Integration Points**:
@@ -63,7 +65,7 @@ Step 8: Report completion (was Step 7)
 
 **Modified Components**:
 
-1. **`.claude/commands/rlm-mem/plan/prd.md`**
+1. **`plugin/commands/prd.md`**
    - **Changes**:
      - Insert new Step 4 "Resolve All Uncertainties (MANDATORY)"
      - Update subsequent step numbers
@@ -73,7 +75,7 @@ Step 8: Report completion (was Step 7)
    - **Rationale**: PRD is foundation, must be most rigorous
    - **Risk**: Low - additive change, doesn't break existing flow
 
-2. **`.claude/commands/rlm-mem/plan/tech-design.md`**
+2. **`plugin/commands/tech-design.md`**
    - **Changes**:
      - Insert new step after "Step 4: Learn from History"
      - Becomes "Step 5: Resolve Architecture Questions (MANDATORY)"
@@ -82,7 +84,7 @@ Step 8: Report completion (was Step 7)
    - **Rationale**: Design decisions must be explicit choices, not assumptions
    - **Risk**: Low - similar structure to PRD changes
 
-3. **`.claude/commands/rlm-mem/plan/tasks.md`**
+3. **`plugin/commands/tasks.md`**
    - **Changes**:
      - **Complete rewrite** to match `/coding:plan:tasks` output format
      - Add structured output: user stories (`1.0`), numbered subtasks (`1.1`,
@@ -227,19 +229,19 @@ Incorporate all answered questions into the relevant document sections.
 ## Files to Create/Modify
 
 **Modify**:
-- `.claude/commands/rlm-mem/plan/prd.md:19-361`
+- `plugin/commands/prd.md:19-361`
   - Insert new Step 4 after line ~109 (after RLM analysis)
   - Update all subsequent step numbers
   - Update template Open Questions section (line 202-206)
   - Update Final Instructions (line 352-360)
 
-- `.claude/commands/rlm-mem/plan/tech-design.md:1-271`
+- `plugin/commands/tech-design.md:1-271`
   - Insert new Step 5 after line ~93 (after learning from history)
   - Update subsequent step numbers
   - Update template Open Questions section (line 226-228)
   - Update Final Instructions (line 262-270)
 
-- `.claude/commands/rlm-mem/plan/tasks.md:1-1237`
+- `plugin/commands/tasks.md:1-1237`
   - Insert clarification step after reading PRD/design context
   - Simpler structure, fewer question types
   - Focus on scope/complexity clarification
@@ -279,12 +281,122 @@ If implementation causes issues:
 3. **Then tech-design.md** (similar structure)
 4. **Finally tasks.md** (simplest, learns from first two)
 
+## Amendment: Stories 4–5 — Claims Without Code Locations
+
+### Current Architecture (RLM-verified, 2026-11-23)
+
+- `plugin/commands/prd.md:230-238` — "Current State (observed)" requires
+  `— verified via: <file:line | command | host>, <date>` on every claim.
+- `plugin/commands/prd.md:338-356` — Step 5.5 Reality-Check Pass enforces
+  that format by prose only; no script checks it.
+- Further code-content prompts in `plugin/commands/prd.md`: frontmatter
+  description (2-5, "sourced, reality-checked"), Step 3 findings fed into
+  the document (90-97), FR "Dependencies" from RLM (291), "Technical
+  Constraints" from RLM (300-304), "References → From Codebase" (319-324),
+  Step 7 "Insights Used" and quality checklist (386-406), Important Notes
+  (428-431), Example Output (445-474).
+- `plugin/commands/prd.md:278-285` already says identifiers belong in the
+  tech-design, except where the identifier is itself the requirement.
+- `plugin/commands/tech-design.md:41-62` — Step 1.5 re-runs each PRD
+  `verified via` source; on failure loops back to `/embo:prd`. It writes
+  results to "Current Architecture (RLM-verified)" (59), but the template
+  heading is "Current Architecture (RLM Analysis)" (213).
+- `plugin/commands/tech-design.md:360-364` — Step 6.5 sanitization.
+- `plugin/lib/doctree-lib.sh:249-270` — `doctree_gate_citations_resolve`,
+  a pure function that checks every `path:line` in a document resolves.
+  Called only by `plugin/lib/doctree-lib.test.sh:486-501`; no command,
+  agent or workflow runs it (grep of `plugin/commands`, `plugin/agents`,
+  `plugin/workflows`, `plugin/lib/doctree-lib.sh` for the function name
+  and the `doctree_gate_` prefix).
+- 20 of 39 PRDs under `tasks/` contain `verified via`; 22 contain
+  `From Codebase` (`grep -l` counts).
+
+### Design decisions
+
+- **E1 — claim tags.** A claim about current product behaviour ends with
+  `[verified C-n]` or `[assumption C-n]`. IDs are sequential per PRD and
+  never reused: an amendment gives new claims the next free number, and a
+  removed claim's ID is retired.
+- **E2 — evidence file.** `{date}-{id}-{slug}-evidence.md` in the task
+  folder, next to the PRD. One Markdown table:
+  `| ID | Claim | Check | Source | Date | Result |`. Source is a
+  `file:line`, a command, or a host. Result is `holds`, `changed` or
+  `false`. Every `[verified]` ID must have a row; an `[assumption]` ID gets
+  a row once something checks it. The file holds code locations by
+  design: it is regenerated with the PRD on replay, like the tech-design.
+  The field set is a reduced form of the verify agent's proof-table record
+  (claim, method, evidence, conclusion), without its confidence score.
+- **E3 — one shared checker, `embo-doccheck`** (new `plugin/bin`
+  wrapper over `plugin/lib/doctree-lib.sh`), so `/embo:prd`,
+  `/embo:tech-design` and doc-tree runs execute the same code. Modes:
+  - `prd-clean <prd>` — fails on any `path:line` or path-like token
+    outside an explicit identifier-is-the-requirement line and the
+    PRD's link to its own evidence file;
+  - `claims <prd> <evidence>` — fails when a `[verified C-n]` ID has no
+    row, or a row has no source;
+  - `citations <doc>` — the existing citation gate, applied to the
+    evidence file and the tech-design.
+  Exit code is the verdict; output names each failing ID or line. This
+  replaces "the model promises to check" with a command whose exit code
+  the command file must act on.
+- **E4 — `/embo:prd` changes.**
+  - Step 3: RLM findings inform Step 4's questions; they are not copied
+    into the document. Step 4's technical questions stay.
+  - Template: "Current State" holds tagged product-level claims; FR
+    "Dependencies" names other requirements or product capabilities;
+    "Technical Constraints" becomes "Constraints", each naming its
+    baseline (released version, documented contract, data format); a
+    feasibility finding becomes an "Out of Scope" line with its reason;
+    "References → From Codebase" is removed.
+  - Step 5.5: verify each claim (RLM, file read, command), write its
+    evidence row, then run `embo-doccheck prd-clean` and
+    `embo-doccheck claims`; a non-zero exit blocks `Status: Complete`.
+  - Step 5.6 sanitization covers the evidence file.
+  - Description, Step 7 report, Important Notes and Example Output are
+    reworded to match: "no code locations", not "no identifiers".
+- **E5 — `/embo:tech-design` changes.**
+  - Step 1.5 becomes "Verify PRD Claims": re-run each evidence row's
+    source and update its Result and Date; resolve each `[assumption]`
+    and add its row; check the code can support each requirement; record
+    code locations, integration points and patterns in "Current
+    Architecture (RLM-verified)". A `false` result stops the design and
+    the PRD is amended (loop back to `/embo:prd`), not only noted.
+  - Legacy PRDs: a claim carrying `— verified via:` is still re-run as
+    today. No bulk rewrite of existing PRDs.
+  - Template heading renamed to "Current Architecture (RLM-verified)" to
+    match Step 1.5.
+  - Step 6.5 sanitization covers the evidence file.
+- **E6 — README** line describing `/embo:prd` ("codebase + memory
+  awareness") is reworded so it does not imply code facts in the PRD.
+
+### Trade-offs
+
+- **Evidence file vs evidence inside the tech-design.** The PRD's check
+  runs before any tech-design exists, so the record must live beside the
+  PRD. Chosen: separate file.
+- **Shared checker vs prose-only check.** Prose has already failed here:
+  the citation gate exists but nothing runs it. A command with an exit
+  code is checked by the command file and by doc-tree runs alike.
+- **Regex for "path-like token"** can produce false positives (a
+  user-facing command name with a slash). Mitigation: identifiers that are
+  the requirement are written in backticks on a line tagged
+  `(identifier is the requirement)`, which `prd-clean` skips.
+
+### Testing Strategy (stories 4–5)
+
+| Check | Method | What proves it |
+|---|---|---|
+| `embo-doccheck` modes | `auto-test` | good and seeded-bad fixtures per mode in a `*.test.sh` next to the wrapper |
+| `/embo:prd` output | `manual-run-claude` | a sample feature yields a PRD with no paths or line numbers, an evidence file, and both checks passing |
+| `/embo:tech-design` Step 1.5 | `manual-run-claude` | a seeded `false` evidence row stops the design and points back to the PRD |
+| Legacy PRD | `manual-run-claude` | a PRD with `verified via` claims is still re-checked |
+
 ## References
 
 ### Code (RLM):
-- `.claude/commands/rlm-mem/plan/prd.md` - Primary template to follow
-- `.claude/commands/rlm-mem/plan/tech-design.md` - Similar structure
-- `.claude/commands/rlm-mem/plan/tasks.md` - Simpler variant
+- `plugin/commands/prd.md` - Primary template to follow
+- `plugin/commands/tech-design.md` - Similar structure
+- `plugin/commands/tasks.md` - Simpler variant
 
 ---
 

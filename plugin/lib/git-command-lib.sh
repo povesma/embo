@@ -226,13 +226,20 @@ EOF
   done < <(gcl_split "$1")
 }
 
-# gcl_push_targets <subcommand> <current-branch>
-# For a `git push`, the destination branches, one per line. --all and
-# --mirror print themselves as sentinels. No refspec = current branch.
-# Prints nothing for a non-push subcommand.
-gcl_push_targets() {
+# gcl_push_info <subcommand> <current-branch>
+# Structured reading of a `git push` command line, one field per line,
+# in command-line order:
+#   remote <name-or-url>       the remote argument, when one is given
+#   flag all|mirror|tags|delete
+#   ref <source>:<destination> each refspec (a ref name never contains
+#                              ":", so the split is exact; the source is
+#                              empty for a ":dst" delete). With no
+#                              refspec and no all/mirror/tags/delete,
+#                              the current branch.
+# A pure parser: no git calls. Prints nothing for a non-push subcommand.
+gcl_push_info() {
   local -a W
-  local GI i a remote_seen=0 del=0 any=0 cur="$2" r dst
+  local GI i a remote_seen=0 del=0 any=0 cur="$2" r src dst
   local -a refs=()
   _gcl_load "$1"
   _gcl_git_locate || return 0
@@ -240,30 +247,54 @@ gcl_push_targets() {
   for ((i = GI + 1; i < ${#W[@]}; i++)); do
     a="${W[$i]}"
     case "$a" in
-      --all|--branches) printf '%s\n' --all; any=1 ;;
-      --mirror) printf '%s\n' --mirror; any=1 ;;
-      --tags) any=1 ;;
-      -d|--delete) del=1 ;;
+      --all|--branches) printf 'flag all\n'; any=1 ;;
+      --mirror) printf 'flag mirror\n'; any=1 ;;
+      --tags) printf 'flag tags\n'; any=1 ;;
+      -d|--delete) printf 'flag delete\n'; del=1 ;;
       -o|--push-option|--repo|--receive-pack|--exec) i=$((i + 1)) ;;
       -*) ;;
-      *) if [ "$remote_seen" = 0 ]; then remote_seen=1; else refs+=("$a"); fi ;;
+      *)
+        if [ "$remote_seen" = 0 ]; then
+          remote_seen=1
+          printf 'remote %s\n' "$a"
+        else
+          refs+=("$a")
+        fi ;;
     esac
   done
   if [ "${#refs[@]}" -eq 0 ]; then
-    [ "$any" = 1 ] || [ "$del" = 1 ] || [ -z "$cur" ] || printf '%s\n' "$cur"
+    [ "$any" = 1 ] || [ "$del" = 1 ] || [ -z "$cur" ] || printf 'ref %s:%s\n' "$cur" "$cur"
     return 0
   fi
   for ((i = 0; i < ${#refs[@]}; i++)); do
     r="${refs[$i]#+}"
     case "$r" in
-      *:*) dst="${r#*:}"; [ -z "$dst" ] && dst="${r%%:*}" ;;
-      *) dst="$r" ;;
+      *:*) src="${r%%:*}"; dst="${r#*:}"; [ -z "$dst" ] && dst="$src" ;;
+      *) src="$r"; dst="$r" ;;
     esac
     [ "$dst" = HEAD ] && dst="$cur"
     dst="${dst#refs/heads/}"
-    [ -n "$dst" ] && printf '%s\n' "$dst"
+    [ -n "$dst" ] && printf 'ref %s:%s\n' "$src" "$dst"
   done
   return 0
+}
+
+# gcl_push_targets <subcommand> <current-branch>
+# For a `git push`, the destination branches, one per line. --all and
+# --mirror print themselves as the result. No refspec = current branch.
+# Prints nothing for a non-push subcommand.
+gcl_push_targets() {
+  local kind value
+  while read -r kind value; do
+    case "$kind" in
+      flag)
+        case "$value" in
+          all) printf '%s\n' --all ;;
+          mirror) printf '%s\n' --mirror ;;
+        esac ;;
+      ref) printf '%s\n' "${value#*:}" ;;
+    esac
+  done < <(gcl_push_info "$1" "$2")
 }
 
 # _gcl_emit_target <path> — print a write target unless it is a device.

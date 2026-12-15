@@ -170,5 +170,27 @@ assert_contains "4.2 criticism reminder is additive" \
 assert_contains "4.2 DELEGATE checklist still present on criticism prompt" \
   "DELEGATE checklist" "$CRITICOUT"
 
+# 5 — headless sessions: the HEADLESS checklist from start.md is added only
+# when the session has no human (prompt, session-state mode, or env).
+_HT="$(mktemp -d)"
+hs_run() { # <session_id> <prompt> [env assignments...]
+  local sid="$1" p="$2"; shift 2
+  jq -nc --arg s "$sid" --arg p "$p" '{session_id:$s, prompt:$p}' \
+    | env HOME="$_HT/home" XDG_STATE_HOME="$_HT/home/.local/state" "$@" bash "$HOOK"
+}
+assert_not_contains "5.1 interactive session gets no HEADLESS checklist" \
+  "HEADLESS checklist" "$(hs_run i1 'hello there')"
+assert_contains "5.2 /embo:start headless prompt gets the HEADLESS checklist" \
+  "HEADLESS checklist" "$(hs_run h1 '/embo:start headless')"
+env HOME="$_HT/home" XDG_STATE_HOME="$_HT/home/.local/state" \
+  bash "$HERE/../bin/embo-session-state" mode h2 headless >/dev/null 2>&1
+assert_contains "5.3 a later prompt in a headless session gets it" \
+  "HEADLESS checklist" "$(hs_run h2 'answer the request')"
+assert_contains "5.4 EMBO_HEADLESS=1 gets it" \
+  "HEADLESS checklist" "$(hs_run i2 'hello there' EMBO_HEADLESS=1)"
+assert_contains "5.5 headless keeps the other checklists" \
+  "WITHSTAND-CRITICISM checklist" "$(hs_run h2 'answer the request')"
+rm -rf "$_HT"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

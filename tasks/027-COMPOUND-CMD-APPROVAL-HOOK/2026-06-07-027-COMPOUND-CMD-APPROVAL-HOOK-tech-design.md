@@ -54,6 +54,33 @@ Stateless; decides fresh each call.
    `Bash(cmd *)`, `Bash(cmd:*)` (prefix/glob via `case`/`fnmatch`-style).
 7. Decide: any deny match → `deny`; else all allow-matched → `allow`;
    else fall through.
+8. **Shape guard (FR-8)**, after step 7 unless the decision is already
+   `deny` or `EMBO_SHAPE_GUARD_DISABLED=1`: `shape_reason <cmd> <proj>`
+   prints a one-line reason or nothing.
+   - Kind `parse` (`$(`, backtick, `<(`, `>(`, `<<`, a subcommand starting
+     `bash -c`/`sh -c`/`zsh -c`/`eval`, a subcommand starting
+     `while `/`until `/`for `/`select `): refuse when the decision is
+     fallthrough; also refuse on `allow` when the read block is on.
+   - Kind `read-block` (a subcommand with a leading `NAME=value`; a token
+     of the redirect-stripped command equal to `/dev/null`; a token
+     starting `/` or `~`, or a relative token with a `..` segment, that
+     resolves outside `<proj>` after `.`/`..` are resolved): refuse only
+     when the read block is on, on either path. The `/dev/null` check
+     runs on the command after `strip_redirects`, so a redirect to
+     `/dev/null` is not refused; the outside-path scan still runs on the
+     unstripped command.
+   - The read block is on when any of the four settings layers has
+     `.permissions.blockReadsOutsideWorkingDirectories == true`; checked
+     with one `jq -e` per existing layer file, stopping at the first hit.
+   - Refusal output: `permissionDecision: "deny"` with
+     `permissionDecisionReason` = `embo shape guard: <shape> would stop
+     for the user's approval. Rewrite it: <how>. If this shape is truly
+     required, ask the user to run it with "! <command>".`
+   - The guard runs in the same process; besides string checks it adds
+     at most four `jq` runs (one per settings layer), only when a risky
+     shape was found.
+   - Applies to subagents as well: PreToolUse hooks fire for their Bash
+     calls too.
 
 ### Permissions source
 
@@ -98,6 +125,10 @@ positively match.**
   reliance unless guarded.
 - Must not shell-out to run any part of the inspected command.
 - `jq` only external tool (already a hook dependency).
+- Must never write command text or project paths to disk. A per-phase
+  timing log that did (`c9ac17f`) was removed (`8e0d6c1`): the hook sees
+  every Bash command of every user, so a log of them is a leak of
+  whatever those commands contain.
 
 ## Files to Create/Modify
 

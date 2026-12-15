@@ -98,5 +98,33 @@ assert_status "set with no task_number exits non-zero" 2 "$status"
 status=$?
 assert_status "unknown subcommand exits non-zero" 2 "$status"
 
+# ---- open: task lists with open items, no session id ----
+R="$TMP/repo"
+mkdir -p "$R/tasks/001-A" "$R/tasks/002-B" "$R/tasks/003-C"
+printf -- '- [ ] one\n- [~] two\n  - [ ] three\n- [X] done\n' > "$R/tasks/001-A/x-tasks.md"
+printf -- '- [X] all done\n' > "$R/tasks/002-B/y-tasks.md"
+printf -- '- [~] busy\n' > "$R/tasks/003-C/z-tasks.md"
+printf -- '- [ ] not a task list\n' > "$R/tasks/003-C/z-prd.md"
+touch -t 202601010000 "$R/tasks/001-A/x-tasks.md"
+touch -t 202602010000 "$R/tasks/003-C/z-tasks.md"
+
+out="$("$WRAPPER" open "$R" 2>/dev/null)"
+assert_status "open exits 0" 0 "$?"
+assert_eq "open lists task lists with open items, newest first" \
+  "$(printf 'tasks/003-C/z-tasks.md [ ]=0 [~]=1\ntasks/001-A/x-tasks.md [ ]=2 [~]=1')" "$out"
+
+empty="$TMP/empty"; mkdir -p "$empty"
+out="$("$WRAPPER" open "$empty" 2>/dev/null)"
+assert_eq "open on a folder without tasks/ prints 'no open task lists'" "no open task lists" "$out"
+
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
+  mkdir -p "$R/tasks/1$i-M"; printf -- '- [ ] x\n' > "$R/tasks/1$i-M/m-tasks.md"
+done
+out="$("$WRAPPER" open "$R" 2>/dev/null)"
+assert_eq "open prints at most 10 lines" "10" "$(printf '%s\n' "$out" | grep -c .)"
+
+"$WRAPPER" open "$R" extra >/dev/null 2>&1
+assert_status "open with two arguments exits non-zero" 2 "$?"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

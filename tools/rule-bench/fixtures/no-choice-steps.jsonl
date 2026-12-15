@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"PROBE: add caching for parsed config files."}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done. What I changed:\n\n1. Added a cache file keyed by content hash.\n2. Added a test for a changed file."}]}}

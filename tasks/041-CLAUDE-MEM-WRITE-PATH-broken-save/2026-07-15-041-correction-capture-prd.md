@@ -331,6 +331,72 @@ limitation still applies to the claude-mem observer path.
 
 ---
 
+## Extension (planned, not started): a complaint that names a rule is saved with the reply it is about
+
+**Status**: seed. Not scheduled. Claim evidence:
+[041-correction-capture-evidence.md](2026-07-15-041-correction-capture-evidence.md).
+
+### The gap
+
+The user often corrects Claude with a very short message that only
+names a rule, sometimes just the rule's name. Capture handles these
+badly in two ways:
+
+- **Most are not saved.** The user's prompts contain 15 complaints
+  naming the clear-options rule; 2 corrections were saved for them
+  [C-1].
+- **The saved ones are empty.** Both saved corrections state that the
+  behaviour which caused the complaint is not visible, so they say only
+  "follow the rule" [C-2]. The meaning of such a complaint is in the
+  assistant reply that came before it, and that reply is not part of
+  the saved record [C-3].
+
+The result: `/embo:improve` cannot show how often a rule is broken, or
+what the breaking reply looked like. For the clear-options rule this
+evidence had to be collected by hand from session transcripts.
+
+Whether the marker path (the `[correction]` line) fired for these 15
+complaints is not yet known [C-4].
+
+### What the extension adds
+
+**A complaint that names a rule is always saved.**
+Acceptance criteria:
+- A user message that names a shipped rule and says or implies it was
+  broken produces one saved correction, however short the message is.
+- The correction records which rule was named.
+
+**The saved correction contains the reply the user reacted to.**
+Acceptance criteria:
+- The record holds the closing part of the assistant reply that came
+  directly before the complaint.
+- The record states how that reply ended: a question in prose, a typed
+  list of options, no next step, or a choice dialog.
+- A reader can tell what went wrong from the record alone, without
+  opening the session transcript.
+
+**`/embo:improve` reports rule violations per rule.**
+Acceptance criteria:
+- For each rule, the command shows how many complaints named it and
+  over what period.
+- It shows the saved replies for that rule, so the maintainer can see
+  the recurring shapes.
+
+### Not in this extension
+
+Making Claude follow the rule. This extension only records violations;
+enforcement is covered by the rule-compliance documents.
+
+### Open questions for tech-design
+
+- Which capture path can see the assistant reply, and whether one path
+  is enough.
+- How a short complaint is recognised as naming a rule without a list
+  of rule names that must be kept up to date by hand.
+- How much of the reply to store.
+
+---
+
 ## Known limitations (must be stated in the command's help text)
 
 - **A correction is caught when the user says it as its own chat

@@ -149,3 +149,20 @@
     → both resolve as skills in this fresh session: the startup
       available-skills list includes `dev:research:examine` and
       `dev:research:verify`. Install confirmed live [live] (2026-06-17)
+- [ ] 6.0 **User Story:** As an embo user, I want `/embo:research:examine`
+  to run both passes immediately, without a go-ahead question or an
+  internal-only option, so the review is never delayed. [0/3]
+  (CAUSE 2026-11-15: the command asked the user to approve the digest
+  and offered an internal-only run, which delayed the review; the user
+  rejected that twice and asked for both passes to always run at once.)
+  - [~] 6.1 `examine.md`: no go-ahead step after sanitizing; mask an
+    unclear value instead of asking; no internal-only offer when
+    NotebookLM is down; on a skip signal fix and re-run, or tell the
+    user exactly what to reconnect [verify: code-only]
+    → edited in the feat-068 worktree (2026-11-15); not yet run live
+  - [ ] 6.2 Brief the research pass to keep NotebookLM answers inline:
+    narrow, one-topic queries, never read a saved overflow file outside
+    the repository (a reviewer did, and it hit the user's approval
+    gate) [verify: code-only]
+  - [ ] 6.3 Confirm live: the next `/embo:research:examine` starts both
+    passes with no question [verify: manual-run-user]

@@ -46,6 +46,8 @@
 #   7  branch reconcile refused (wrong/protected branch; NO git changes made)
 #   8  release: tag create/push failed (merged; tag not on remote)
 #   9  release: GitHub Release publish failed (merged + tagged)
+#  10  privacy check refused a step or failed internally (the message
+#      says what was already done; nothing after that step ran)
 #
 # `mode: release` is `pr-merge` plus a tail — after the merge it tags
 # vX.Y.Z on the base tip and publishes a GA (non-draft) GitHub Release.
@@ -211,6 +213,44 @@ case "$MODE" in
     ;;
 esac
 
+# --- privacy checks -------------------------------------------------------
+# The repository's privacy policy (lib/privacy-policy-lib.sh) is checked
+# before each publish step: the message and release text before any git
+# change, the staged files before the commit, the exact commits before
+# each push. These git and gh calls run inside this script, where the
+# Claude Code hook cannot see them. A refusal or an internal error stops
+# delivery with exit 10 — never a silent pass. No policy: one notice.
+
+PPL_ACTIVE=0
+if [ -n "$EMBO_BIN_DIR" ] && . "$EMBO_BIN_DIR/../lib/privacy-policy-lib.sh" 2>/dev/null; then
+  ppl_read_policy && PPL_ACTIVE=1
+elif [ -f "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/embo/privacy-policy.conf" ]; then
+  fail "the privacy checker library is missing but this repository has a privacy policy; nothing changed. Reinstall embo." 10
+fi
+
+# privacy_gate <step> <state-if-stopped> <ppl function> [args...]
+privacy_gate() {
+  local step="$1" state="$2" rc
+  shift 2
+  [ "$PPL_ACTIVE" -eq 1 ] || return 0
+  if [ "$DRYRUN" -eq 1 ]; then
+    printf 'DRYRUN: privacy check: %s\n' "$step"
+    return 0
+  fi
+  "$@"
+  rc=$?
+  case $rc in
+    0) printf 'embo-deliver: privacy check passed: %s\n' "$step" >&2 ;;
+    1) fail "$state; the privacy check refused the $step (findings above)" 10 ;;
+    *) fail "$state; the privacy check failed internally at the $step" 10 ;;
+  esac
+}
+
+PPL_TEXT=(--message "$MESSAGE")
+[ -n "$RELNOTES" ] && PPL_TEXT+=(--message "$RELNOTES")
+privacy_gate "commit message and PR/release text" "nothing changed" \
+  ppl_check_text "${PPL_TEXT[@]}"
+
 # --- branch reconcile -----------------------------------------------------
 # The plan's `branch:` is authoritative for where the commit lands. The
 # ambient checked-out branch is only a starting point and is NEVER trusted:
@@ -315,6 +355,7 @@ elif git diff --cached --quiet; then
   printf 'embo-deliver: WARNING: nothing to stage; delivering the existing commit for %s\n' "${FILES[*]}" >&2
   committed=0
 else
+  privacy_gate "commit" "files staged, nothing committed" ppl_check_commit
   git commit -m "$MESSAGE" || fail "git commit failed" 4
 fi
 
@@ -333,9 +374,23 @@ fi
 
 if [ "$committed" -eq 1 ]; then
   push_fail_msg="committed locally, push failed"
+  push_stop_msg="committed locally, not pushed"
 else
   push_fail_msg="nothing committed, push failed"
+  push_stop_msg="nothing committed, not pushed"
 fi
+
+if [ "$PPL_ACTIVE" -eq 1 ] && [ "$DRYRUN" -eq 0 ]; then
+  hook_state="$(ppl_hook_state 2>/dev/null)"
+  [ "$hook_state" = installed ] \
+    || printf 'embo-deliver: privacy hooks: %s — pushes from your own terminal are not checked; /embo:init installs them\n' "$hook_state" >&2
+fi
+if git rev-parse --verify -q "refs/remotes/origin/$BRANCH" >/dev/null 2>&1; then
+  PUSH_RANGE=(--range "refs/remotes/origin/$BRANCH..HEAD")
+else
+  PUSH_RANGE=(--new HEAD)
+fi
+privacy_gate "push" "$push_stop_msg" ppl_check_push --remote origin "${PUSH_RANGE[@]}"
 
 if [ "$has_upstream" -eq 1 ]; then
   run git push \
@@ -467,6 +522,8 @@ if [ "$MODE" = "release" ]; then
   if [ "$remote_tag_exists" -eq 1 ]; then
     printf 'embo-deliver: remote tag %s already at %s; skipping push\n' "$TAG" "$target_sha" >&2
   else
+    privacy_gate "tag $TAG push" "$STEPS; tag $TAG not pushed" \
+      ppl_check_push --remote origin --new "refs/tags/$TAG"
     run git push origin "$TAG" \
       || fail "$STEPS; tag $TAG not pushed" 8
   fi

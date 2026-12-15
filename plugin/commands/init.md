@@ -165,6 +165,45 @@ mcp__plugin_claude-mem_mcp-search__search(
 )
 ```
 
+### Step 5b: Offer the Privacy Hooks
+
+embo can install two git hooks (`pre-commit`, `pre-push`) that check
+every commit and push against the repository's privacy policy — also
+for commits and pushes made from the user's own terminal. Nothing is
+installed without the user's explicit choice.
+
+0. Report the repository's privacy state in one line — policy present
+   or not, the push remote's live visibility and fork status (a fork of
+   a public repository is flagged: it cannot become private), and hook
+   state — and show that line to the user as is:
+   ```bash
+   embo-privacy report
+   ```
+   With no policy this says so and nothing is blocked; never write a
+   policy unless the user asks for one.
+1. Check the current state:
+   ```bash
+   embo-privacy hook-state
+   ```
+   - `installed` → report "privacy hooks installed" and skip this step.
+   - `outside` → the hooks folder is set by `core.hooksPath` to a place
+     embo does not write to (inside the working tree, or shared by
+     other repositories). Report that and skip; do not install.
+   - `missing` or `changed` → continue.
+2. Show the user exactly what will be added: the folder from
+   `git rev-parse --git-path hooks`, and the three files `pre-commit`,
+   `pre-push` and `embo-privacy-policy-lib.sh` (a copy of the checker).
+   If a `pre-commit` or `pre-push` hook already exists there, say that
+   it is kept, renamed `<hook>.before-embo`, and runs first.
+3. Ask with `AskUserQuestion` (exclusive): **Install the privacy hooks**
+   / **Skip**. Each option states what happens.
+4. On install, run `embo-privacy install-hooks`, then
+   `embo-privacy hook-state` — it must print `installed`. Any other
+   output is a failed install: report it.
+5. On skip, tell the user plainly: commits and pushes made by the agent
+   are still checked, but pushes from their own terminal are unchecked
+   until the hooks are installed.
+
 ### Step 6: Generate Summary Report
 
 When rendering, prefix each status line with ✅ (done) or ❌ (failed /
@@ -199,6 +238,7 @@ verbatim, if present.
 - **Total observations**: {total_obs}
 
 ## Integration Status
+- Privacy hooks: {installed | skipped by user | not installable: reason}
 - RLM ↔ Claude-Mem: Connected
 - Cross-references: Created
 - Project tagged: "{project_name}"
@@ -255,9 +295,10 @@ Search: "authentication" or "database schema" or "API design"
 2. Ask user to confirm project name
 3. Initialize RLM (always)
 4. Bootstrap claude-mem (if available)
-5. Cross-link systems
-6. Report comprehensive summary
-7. DO NOT start implementing anything
-8. DO NOT read source code files or task-doc contents — RLM indexes
+5. Offer the privacy hooks (Step 5b); install only on the user's choice
+6. Cross-link systems
+7. Report comprehensive summary
+8. DO NOT start implementing anything
+9. DO NOT read source code files or task-doc contents — RLM indexes
    code; task docs are read per selected task by later commands
-9. Suggest `/embo:start` as next step
+10. Suggest `/embo:start` as next step

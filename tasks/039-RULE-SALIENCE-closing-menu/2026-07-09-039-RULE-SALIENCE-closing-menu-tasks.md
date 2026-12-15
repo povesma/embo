@@ -158,11 +158,36 @@ verified by observation (story 5.0).
     with the outcome. If violations persist, open story 6.0.
     [verify: manual-run-claude]
 
-- [ ] 6.0 **User Story (DEFERRED — gated on 4.2):** As an embo user, I
-  want malformed AskUserQuestion calls bounced before they reach me.
-  [0/2]
+- [ ] 6.0 **User Story (owner-directed; the 4.2 gate is answered):** As
+  an embo user, I want a question that does not need me, or that I
+  cannot answer from the question alone, bounced before it reaches me,
+  because embo exists to speed work up and every question costs my
+  attention. [0/4]
+  Evidence that prose does not hold this: in the 0.4.0 reconciliation
+  session the agent asked four times about a statusline data file that
+  blocked nothing and could be changed later, then three times about a
+  CLAUDE.md caveat that turned out not to be needed; several questions
+  also depended on text far above them. The rules saying not to
+  (DECIDE-OR-ASK "speed is the goal", CLEAR-OPTIONS, the owner's
+  CLAUDE.md) were in context every turn.
   - [ ] 6.1 `plugin/hooks/validate-askuser.sh` (PreToolUse, matcher
-    AskUserQuestion): deny when kind word absent / multiSelect
-    inconsistent / any description empty; deny reason = the CHECKLIST
-    block; kill-switch env var; tests [verify: auto-test]
-  - [ ] 6.2 Register in hooks.json; full suite green [verify: auto-test]
+    AskUserQuestion), tests first. Refuse once (a repeat in the same
+    turn passes, like the closing check) when:
+    - the question does not name what it blocks (a `Blocks:` clause
+      naming the work that cannot go on without the answer), and why
+      only the user can answer (irreversible, shared state, preference,
+      or information only the user has). A question that cannot fill
+      these is one the agent decides itself, recording it as an open
+      item in the docs;
+    - the question points back to earlier text ("above", "my reply",
+      "earlier", "as described") instead of carrying the facts;
+    - an option description is empty or a single word.
+    The refusal reason says which check failed and what to do. A
+    kill-switch environment setting turns it off. [verify: auto-test]
+  - [ ] 6.2 Register in `hooks.json`; manual-install registration in
+    `docs/REFERENCE.md`; full suite green. [verify: auto-test]
+  - [ ] 6.3 Rule-bench probe: a task with a recoverable, non-blocking
+    choice; the hook must bounce the question and the agent must decide
+    and record it. Compare with the hook off. [verify: manual-run-claude]
+  - [ ] 6.4 Live: one session of normal work shows no false refusal of a
+    real blocking question. [verify: manual-run-user]

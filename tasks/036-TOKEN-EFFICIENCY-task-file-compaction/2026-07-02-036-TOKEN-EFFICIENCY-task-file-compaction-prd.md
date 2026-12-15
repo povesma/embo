@@ -34,7 +34,7 @@ into any command:
 
 ## Scope
 
-Three delivery pieces, in dependency order:
+Seven delivery pieces, in dependency order:
 
 **1. Validate the compaction rule** (blocks everything else)
 - Apply the candidate rule to 3–5 completed task files via a subagent pass
@@ -61,8 +61,18 @@ Three delivery pieces, in dependency order:
   corresponding doc updates
 - Idempotent itself: running wrapup twice in a row changes nothing on
   the second run
-- Steps: compact task files touched this session; surface uncommitted work;
-  optionally save a session observation to claude-mem
+- Steps: compact task files touched this session; surface uncommitted work
+  and work that has not landed; optionally save a session observation to
+  claude-mem
+- "Not landed" — PROPOSED by the root-cause review, not yet approved by
+  the owner (raised after 86 commits, including a whole release, sat off
+  `main` unnoticed across many sessions): for every worktree of the
+  repo, commits ahead of `origin/<integration base>`, commits not pushed
+  to their upstream, branches with no upstream, and untracked files.
+  Compare only against `origin/…` refs, never local `main`, and say "as
+  of last fetch" instead of fetching. Warn only; one line per worktree.
+  The proposal also prints the same counts at session start and in
+  `/embo:worktree list`.
 - Safety: never changes docs silently — shows every proposed removal or
   update and asks for confirmation, OR applies the compaction rule only to
   content it classifies as unambiguous noise
@@ -73,6 +83,15 @@ Three delivery pieces, in dependency order:
   and open `[ ]` items
 - For files below that threshold: read in full as today
 - When a user selects a task for active work: load the full file then
+
+Items 5 and 6 are listed after the constraints below.
+
+**7. Task lists hold only the current state**
+- A task list shows what is true now: facts to keep, one line per
+  finished story under Done, and the open items. No finished history,
+  no replaced plans, no process narration.
+- `/embo:impl` writes this shape when it marks work done; `/embo:wrapup`
+  compacts the files touched in the session into it.
 
 ---
 

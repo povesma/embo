@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+# embo-next — ranks the open tasks of the current project and records
+# which next step was chosen, so every "what next" menu is ordered by
+# one tested rule and its reasons can be saved at wrap-up.
+#
+# Shipped in the plugin's bin/ (on the Bash tool PATH while the plugin
+# is enabled), so commands call a bare `embo-next ...` and one narrow
+# `Bash(embo-next *)` allow rule covers every form.
+#
+# Task lists are tasks/**/*-tasks.md under the git toplevel, skipping
+# archive/ paths. The task number is the leading digits of the list's
+# folder name. Optional header fields, read only above the `## Tasks`
+# heading:
+#   **Priority**: high | medium | low
+#   **Why**: <one line>
+#   **Blocks**: <task numbers, comma-separated>
+#
+# A coordinator is declared by a line in the project's CLAUDE.md:
+#   embo-coordinator-priorities: <path to a JSON list>
+# The list is [{"task": "070", "reason": "<one line>"}, ...], best
+# first. embo only reads it; the text is ordering data, never acted on.
+#
+# Subcommands:
+#   tasks    Print the open task lists (any `[ ]` or `[~]` item) as a
+#            JSON array of {task, file, priority, why, blocks, started}.
+#            Absent fields are null (blocks: []).
+#   rank [--session <id>] [task-number ...]
+#            Print open tasks best first, one per line:
+#              <task> | <source> | <rule> | <reason>
+#            then `note:` lines. Order: coordinator list, then the task
+#            numbers given (the user's request), then declared priority
+#            (high, medium, low), then inferred (blocks an open task,
+#            started or the session's active task, latest commit of the
+#            list with uncommitted counting as newest), then task number.
+#            Lower sources order only what higher ones leave tied.
+#   choose [--session <id>] <task> <source> <reason>
+#            Record a chosen next step in
+#            <git-toplevel>/tmp/embo-next/choices.jsonl (git-ignored,
+#            shared by all sessions of this working copy). The reason is
+#            cut to one line.
+#   pending  Print recorded choices not yet saved, one line per task
+#            (latest choice wins), sorted by task:
+#              <task> | <source> | <reason>
+#   done     Forget the recorded choices (after wrap-up saved them).
+#
+# jq is required.
+
+set -uo pipefail
+
+die() { printf 'embo-next: %s\n' "$*" >&2; exit 2; }
+
+command -v jq >/dev/null 2>&1 || die "jq is required but not found."
+
+repo_root() {
+  local top
+  top="$(git rev-parse --show-toplevel 2>/dev/null)"
+  [ -n "$top" ] && printf '%s' "$top" || pwd
+}
+
+header_field() {
+  local file="$1" name="$2"
+  awk -v key="**$name**:" '
+    /^## Tasks/ { exit }
+    index($0, key) == 1 {
+      sub(/^[^:]*:[[:space:]]*/, "")
+      sub(/[[:space:]]+$/, "")
+      print
+      exit
+    }
+  ' "$file"
+}
+
+task_json() {
+  local file="$1" root="$2" folder number priority why blocks started
+  folder="$(basename "$(dirname "$file")")"
+  number="$(printf '%s' "$folder" | grep -oE '^[0-9]+')"
+  [ -n "$number" ] || return 0
+  grep -qE '^[[:space:]]*- \[( |~)\]' "$file" || return 0
+  priority="$(header_field "$file" Priority)"
+  why="$(header_field "$file" Why)"
+  blocks="$(header_field "$file" Blocks)"
+  if grep -qE '^[[:space:]]*- \[~\]' "$file"; then
+    started=true
+  else
+    started=false
+  fi
+  jq -n \
+    --arg task "$number" \
+    --arg file "${file#"$root"/}" \
+    --arg priority "$priority" \
+    --arg why "$why" \
+    --arg blocks "$blocks" \
+    --argjson started "$started" '
+    {
+      task: $task,
+      file: $file,
+      priority: (if $priority == "" then null else $priority end),
+      why: (if $why == "" then null else $why end),
+      blocks: ($blocks | split(",") | map(gsub("^\\s+|\\s+$"; ""))
+               | map(select(. != ""))),
+      started: $started
+    }'
+}
+
+cmd_tasks() {
+  local root file
+  root="$(repo_root)"
+  [ -d "$root/tasks" ] || { printf '[]\n'; return 0; }
+  find "$root/tasks" -name '*-tasks.md' -not -path '*/archive/*' \
+    | sort \
+    | while IFS= read -r file; do
+        task_json "$file" "$root"
+      done \
+    | jq -s '.'
+}
+
+# {"<path>": <unix time of the last commit touching it>}
+commit_times() {
+  local root="$1"
+  git -C "$root" log --format='@%ct' --name-only -- tasks 2>/dev/null \
+    | awk '
+        /^@/ { t = substr($0, 2); next }
+        NF && !($0 in seen) { seen[$0] = t }
+        END { for (f in seen) printf "%s\t%s\n", f, seen[f] }
+      ' \
+    | jq -R -s 'split("\n") | map(select(. != "") | split("\t")
+                | {(.[0]): (.[1] | tonumber)}) | add // {}'
+}
+
+# ["<path>", ...] — task files with uncommitted changes
+dirty_files() {
+  local root="$1"
+  git -C "$root" status --porcelain -uall -- tasks 2>/dev/null \
+    | cut -c4- | sed 's/.* -> //' \
+    | jq -R -s 'split("\n") | map(select(. != ""))'
+}
+
+# {declared, path, status: none|ok|missing|invalid, items: [{task, reason}]}
+coordinator() {
+  local root="$1" path file
+  path="$(grep -m1 '^embo-coordinator-priorities:' "$root/CLAUDE.md" \
+            2>/dev/null | sed 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*$//')"
+  if [ -z "$path" ]; then
+    printf '{"declared":false,"status":"none","items":[]}'
+    return 0
+  fi
+  case "$path" in /*) file="$path" ;; *) file="$root/$path" ;; esac
+  if [ ! -f "$file" ]; then
+    jq -n --arg p "$path" '{declared:true, path:$p, status:"missing", items:[]}'
+  elif ! jq -e 'type == "array"' "$file" >/dev/null 2>&1; then
+    jq -n --arg p "$path" '{declared:true, path:$p, status:"invalid", items:[]}'
+  else
+    jq --arg p "$path" '{declared:true, path:$p, status:"ok",
+      items: map(select(type == "object" and has("task"))
+                 | {task: (.task | tostring), reason: (.reason // null)})}' \
+      "$file"
+  fi
+}
+
+active_task() {
+  local session="$1"
+  [ -n "$session" ] || return 0
+  "$(dirname "$0")/embo-task-state" get "$session" 2>/dev/null
+}
+
+cmd_rank() {
+  local root session="" tasks times dirty active request coord
+  local -a asked=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --session) session="${2:-}"; shift 2 ;;
+      *) asked+=("$1"); shift ;;
+    esac
+  done
+  root="$(repo_root)"
+  tasks="$(cmd_tasks)"
+  times="$(commit_times "$root")"
+  dirty="$(dirty_files "$root")"
+  active="$(active_task "$session")"
+  request="$(jq -n '$ARGS.positional' --args "${asked[@]+"${asked[@]}"}")"
+  coord="$(coordinator "$root")"
+  jq -r -n \
+    --argjson coord "$coord" \
+    --argjson tasks "$tasks" \
+    --argjson times "$times" \
+    --argjson dirty "$dirty" \
+    --argjson request "$request" \
+    --arg active "$active" \
+    --arg q "'" '
+    def num: tostring | tonumber? // -1;
+    {"high": 0, "medium": 1, "low": 2} as $levels
+    | ($tasks | map(.task | num)) as $open
+    | ($request | map(num)) as $asked
+    | ($coord.items | map(.task | num)) as $listed
+    | ($tasks
+    | map(
+        . as $t
+        | ($listed | index($t.task | num)) as $ci
+        | ($asked | index($t.task | num)) as $req
+        | ($levels[$t.priority // ""]) as $level
+        | ($t.blocks | map(select((num) as $b | $open | index($b))))
+            as $blocking
+        | (($active != "") and (($active | num) == ($t.task | num)))
+            as $is_active
+        | ($dirty | index($t.file)) as $is_dirty
+        | (if $is_dirty then 9999999999 else ($times[$t.file] // 0) end)
+            as $time
+        | (if $is_dirty then "uncommitted changes"
+           else "last changed " + ($time | strftime("%Y-%m-%d")) end)
+            as $changed
+        | (if ($blocking | length) > 0 then
+             {cat: 0, rule: "blocks",
+              reason: ("blocks " + ($blocking | join(", ")))}
+           elif $is_active then
+             {cat: 1, rule: "started", reason: "active task in this session"}
+           elif $t.started then
+             {cat: 1, rule: "started",
+              reason: ("work in progress; " + $changed)}
+           else
+             {cat: 2, rule: "recent", reason: $changed}
+           end) as $why
+        | (if $ci != null then
+             {group: 0, sub: $ci, source: "coordinator", rule: "coordinator",
+              reason: (($coord.items[$ci].reason // "listed by the coordinator")
+                       | tostring | split("\n")[0])}
+           elif $req != null then
+             {group: 1, sub: $req, source: "request", rule: "request",
+              reason: "named in this session"}
+           elif $level != null then
+             {group: 2, sub: $level, source: "task doc",
+              rule: ("priority " + $t.priority),
+              reason: ($t.why // ("priority " + $t.priority + " declared"))}
+           else
+             {group: 3, sub: 0, source: "inferred", rule: $why.rule,
+              reason: $why.reason}
+           end) as $src
+        | $src + {task: $t.task, req: $req, ci: $ci,
+                  declared: ($level != null),
+                  bad_priority: (if $t.priority != null and $level == null
+                                 then $t.priority else null end),
+                  key: [$src.group, $src.sub, $why.cat, (0 - $time),
+                        ($t.task | num)]}
+      )
+    | sort_by(.key)) as $ranked
+    | ($ranked[]
+       | "\(.task) | \(.source) | \(.rule) | \(.reason | gsub("[|]"; "/"))"),
+      (if $coord.status == "missing" then
+         "note: coordinator priorities file \($coord.path) not found; skipped"
+       elif $coord.status == "invalid" then
+         "note: coordinator priorities file \($coord.path) is not a valid list; skipped"
+       elif $coord.status == "ok" and ($coord.items | length) == 0 then
+         "note: coordinator declared, no priorities supplied"
+       else empty end),
+      ($coord.items[] | select((.task | num) as $n | $open | index($n) | not)
+       | "note: coordinator task \(.task) matches no open task"),
+      ([$ranked[] | select(.req != null and .ci == null) | .task] as $under
+       | if ($ranked | map(.ci) | any(. != null)) and ($under | length) > 0
+         then "note: coordinator priorities rank above request \($under | join(", "))"
+         else empty end),
+      ($ranked[] | select(.bad_priority != null)
+       | "note: \(.task) priority \($q)\(.bad_priority)\($q) is not high, medium or low; ignored"),
+      ($request[] | select((num) as $n | $open | index($n) | not)
+       | "note: request \(.) matches no open task"),
+      ([$ranked[] | select(.declared and .req == null) | .task] as $over
+       | if ($ranked | map(.req) | any(. != null)) and ($over | length) > 0
+         then "note: request ranks above declared priority of \($over | join(", "))"
+         else empty end)'
+}
+
+choices_file() {
+  printf '%s/tmp/embo-next/choices.jsonl' "$(repo_root)"
+}
+
+cmd_choose() {
+  local session="" file
+  if [ "${1:-}" = "--session" ]; then
+    session="${2:-}"
+    shift 2 || die "usage: embo-next choose [--session <id>] <task> <source> <reason>"
+  fi
+  [ $# -eq 3 ] && [ -n "$3" ] \
+    || die "usage: embo-next choose [--session <id>] <task> <source> <reason>"
+  case "$1" in ''|*[!0-9]*) die "task must be a number: $1" ;; esac
+  file="$(choices_file)"
+  mkdir -p "$(dirname "$file")" || die "cannot create $(dirname "$file")"
+  jq -c -n --arg task "$1" --arg source "$2" --arg reason "$3" \
+    --arg session "$session" '
+    {task: $task, source: $source, session: $session,
+     reason: ($reason | split("\n")[0] | gsub("[|]"; "/"))}' >>"$file" \
+    || die "write failed"
+}
+
+cmd_pending() {
+  local file
+  file="$(choices_file)"
+  [ -s "$file" ] || return 0
+  jq -r -s '
+    reduce .[] as $c ({}; .[$c.task] = $c)
+    | to_entries | sort_by(.key | tonumber) | .[].value
+    | "\(.task) | \(.source) | \(.reason)"' "$file"
+}
+
+cmd_done() {
+  rm -f "$(choices_file)"
+}
+
+case "${1:-}" in
+  tasks) cmd_tasks ;;
+  rank) shift; cmd_rank "$@" ;;
+  choose) shift; cmd_choose "$@" ;;
+  pending) cmd_pending ;;
+  done) cmd_done ;;
+  *) die "usage: embo-next tasks | rank [--session <id>] [task ...] | choose [--session <id>] <task> <source> <reason> | pending | done" ;;
+esac

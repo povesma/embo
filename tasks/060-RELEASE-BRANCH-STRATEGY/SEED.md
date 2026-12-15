@@ -86,6 +86,69 @@ A long-lived `staging` (or `develop`) branch:
 - How does `embo-deliver`'s `release` mode change under a staging model
   — new `base`, a pre-merge version bump step, or a new mode?
 
+## What happened without a defined integration base (0.4.0)
+
+With no decision here, an ad-hoc integration branch became the real
+trunk:
+
+- The 0.4.0 release delivery stopped at "open PR" (`gh` signed in to an
+  account without access). The failure was reported only in that turn,
+  so nothing carried it forward.
+- New work was then based on the unreleased `release/0.4.0`, and later
+  merged into `dogfood/0.4-integration`. The installed dogfood plugin
+  reads that branch's worktree, and the dogfood CLAUDE.md told the agent
+  to merge finished work there. So nothing ever needed `main`: 86
+  commits accumulated off it.
+- Fixed for 0.4.0 by a recovery re-run of the delivery: PR #77, tag
+  `v0.4.0`, GitHub Release, all on `origin/main` (`ea324e1`).
+
+**Still to do from that cleanup** (full analysis: three review reports,
+not committed; their conclusions are below):
+
+- Publish the post-0.4.0 work from `dogfood/0.4-integration` as separate
+  PRs, each built from the current `origin/main` and copied file by file
+  (PRs are squash-merged; five merges hide hand-resolved conflicts):
+  1. the examine fix (task 031) — story 6.0 still needs a live
+     `manual-run-user` confirmation (items 6.2, 6.3); not yet ready.
+  2. the closing-choice check (task 047) — its named false-positive
+     blocker is fixed (2026-11-26, `5c11c0d`); ready on that front.
+  3. start-up UX, session state and the statusline (tasks 071, 070,
+     061, plus 036's task-list shape), after 070 story 10.0 and the
+     owner's live checks — 070 item 10.1 is decided and built (data
+     file on by default, a flag file turns it off); still open from
+     story 10.0: 10.2 (remove the consumer's name from shipped code)
+     and 10.3 (REFERENCE.md: the data file and the new hooks).
+  4. the shape guard (task 027) — item 6.8 is fixed (`86142c7`). Item
+     6.9: the guard no longer refuses paths outside the project at all;
+     Claude Code's own permission flow decides instead (`da53696`, on
+     `feat/027-no-outside-path-refusal`, tests 227/227, not yet seen
+     live). Item 6.11's settings allow-list was dropped with it. Item
+     6.10: the six named quoted-text cases are fixed (`86142c7`), but a
+     quoted `PATH=`-style grep pattern taken for an environment-variable
+     prefix was seen live afterwards and is still open.
+- Never publish: the command-text log and its removal (`c9ac17f`,
+  `8e0d6c1`), the private dogfood-setup note in CLAUDE.md (`c2d4512`),
+  and the rule bench while it depends on a private local service.
+- Feature branches that dogfood was merged into carry its whole history:
+  `feat/070-wrapup-ends-session` held 44 commits not on origin
+  (2026-12-10), `c2d4512` among them. Never push such a branch as is;
+  build each PR from `origin/main`.
+- ~~Before any of those PRs: remove private tool names (the session
+  monitor and the pane driver) from the 061 seed, the 047 research doc
+  and `plugin/statusline.sh`.~~ **Done (2026-11-26, `f896f54`):** also
+  found and scrubbed in three more files the same sweep missed on
+  first pass — `plugin/statusline.test.sh`, the 047 PRD/tasks/
+  tech-design docs, and `tools/rule-bench/README.md`.
+- Local `main` was fast-forwarded to the dogfood tip; after the squash
+  merge it no longer matches `origin/main`. It is never pushed; reset it
+  to `origin/main` when convenient.
+- 58 local branches are fully absorbed; 9 of them only through the
+  dogfood branch, so delete those only after the dogfood work is
+  published. `feature/005-fix-save-memory` holds the test agents (task
+  033); `feat/061-statusline-multiline` holds an unpublished usage-limit
+  row; `feat/001-prd-claim-evidence` holds the claim-evidence rule and
+  the 018 Part B PRD, local only.
+
 ## Related
 
 - Task 035 (plugin update awareness) — the auto-update-off fact and the

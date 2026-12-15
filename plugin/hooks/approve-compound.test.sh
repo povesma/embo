@@ -65,6 +65,10 @@ assert_eq "strip >> target"  "ls"        "$(normalize_subcommand 'ls >> out')"
 assert_eq "strip < target"   "cat"       "$(normalize_subcommand 'cat < in')"
 assert_eq "strip env prefix" "git push"  "$(normalize_subcommand 'FOO=bar git push')"
 assert_eq "strip 2 env"      "npm test"  "$(normalize_subcommand 'A=1 B=2 npm test')"
+assert_eq "assignment only -> empty"     "" "$(normalize_subcommand 'FOO=bar')"
+assert_eq "empty assignment -> empty"    "" "$(normalize_subcommand 'FOO=')"
+assert_eq "two assignments -> empty"     "" "$(normalize_subcommand 'A=1 B=2')"
+assert_eq "env + assignment -> empty"    "" "$(normalize_subcommand 'env FOO=bar')"
 assert_eq "strip timeout"    "npm test"  "$(normalize_subcommand 'timeout 30 npm test')"
 assert_eq "strip nice"       "make"      "$(normalize_subcommand 'nice make')"
 assert_eq "keep args"        "git log --oneline" \
@@ -141,6 +145,23 @@ assert_eq "deny wins"        "deny"        "$(dec 'ls && rm -rf x')"
 assert_eq "unknown -> fall"  "fallthrough" "$(dec 'curl http://x')"
 assert_eq "unsafe -> fall"   "fallthrough" "$(dec 'echo $(whoami)')"
 assert_eq "one unknown fall" "fallthrough" "$(dec 'ls && unknowncmd')"
+
+# ---- 071/12.0 embo's own read-only start-up commands need no allow rule ----
+assert_eq "own: privacy report"   "allow" "$(dec 'embo-privacy report')"
+assert_eq "own: rank"             "allow" "$(dec 'embo-next rank')"
+assert_eq "own: rank session"     "allow" "$(dec 'embo-next rank --session 0125a939-b4d3')"
+assert_eq "own: rank with tasks"  "allow" "$(dec 'embo-next rank --session 0125a939 071 072')"
+assert_eq "own: choose writes"    "fallthrough" "$(dec 'embo-next choose 071 inferred x')"
+assert_eq "own: done writes"      "fallthrough" "$(dec 'embo-next done')"
+assert_eq "own: other privacy"    "fallthrough" "$(dec 'embo-privacy install')"
+assert_eq "own: redirect"         "fallthrough" "$(dec 'embo-next rank > notes.md')"
+assert_eq "own: env prefix"       "fallthrough" "$(dec 'PATH=./x embo-next rank')"
+assert_eq "own: path to script"   "fallthrough" "$(dec './embo-next rank')"
+assert_eq "own: compound"         "fallthrough" "$(dec 'embo-next rank && unknowncmd')"
+assert_eq "own: second line"      "fallthrough" "$(dec 'embo-next rank
+unknowncmd')"
+printf '{"permissions":{"deny":["Bash(embo-next *)"]}}' > "$_TMPH/.claude/settings.json"
+assert_eq "own: user deny wins"   "deny" "$(dec 'embo-next rank')"
 rm -rf "$_TMPH"
 
 # ---- 3.3b protected-branch deny rule (task 055 guard) ----
@@ -184,6 +205,8 @@ assert_eq "malformed stdin -> no stdout" "" \
   "$(run_hook 'not json at all')"
 assert_eq "unknown cmd -> no stdout (fallthrough)" "" \
   "$(HOME="$(mktemp -d)" run_hook '{"tool_name":"Bash","tool_input":{"command":"weirdcmd123"},"cwd":"/nope"}')"
+assert_eq "assignment-only segment -> hook returns, no stdout" "" \
+  "$(HOME="$(mktemp -d)" run_hook '{"tool_name":"Bash","tool_input":{"command":"FOO=bar && weirdcmd123"},"cwd":"/nope"}')"
 
 # allow path emits permissionDecision allow
 _TMPH2="$(mktemp -d)"; mkdir -p "$_TMPH2/.claude"
@@ -586,6 +609,124 @@ assert_eq "fc gate: filter not listed"    "fallthrough" \
 assert_eq "fc gate: upstream not listed"  "fallthrough" \
   "$(decf 'kubectl get pods | head -3')"
 rm -rf "$_TMPHF"
+
+# ---- 6.1 shape guard: shape_reason <cmd> <proj> -> "<kind> <message>" ----
+_TS="$(mktemp -d)"; mkdir -p "$_TS/proj"
+kind() { local o; o="$(HOME="$_TS" shape_reason "$1" "$_TS/proj")"; printf '%s' "${o%% *}"; }
+
+assert_eq "shape: \$( ) is parse"          "parse" "$(kind 'cat "$(which x)"')"
+assert_eq "shape: backtick is parse"       "parse" "$(kind 'echo `date`')"
+assert_eq "shape: <( ) is parse"           "parse" "$(kind 'diff <(ls a) b')"
+assert_eq "shape: heredoc is parse"        "parse" "$(kind 'cat <<EOF')"
+assert_eq "shape: bash -c is parse"        "parse" "$(kind "bash -c 'ls'")"
+assert_eq "shape: sh -c after && is parse" "parse" "$(kind "ls && sh -c 'pwd'")"
+assert_eq "shape: eval is parse"           "parse" "$(kind 'eval ls')"
+assert_eq "shape: env prefix is read-block" "read-block" "$(kind 'FOO=1 ls')"
+assert_eq "shape: env prefix after ; is read-block" "read-block" "$(kind 'ls; X_Y=a git status')"
+# A path outside the project is never refused: Claude Code's own
+# permission flow decides it (run if allowed, else the user's dialog).
+assert_eq "shape: ~ path outside is clean" "" "$(kind 'cat ~/.claude/statusline.sh')"
+assert_eq "shape: abs path outside is clean" "" "$(kind 'cat /etc/hosts')"
+assert_eq "shape: outside program path is clean" "" \
+  "$(kind '/Applications/Scanner.app/Contents/MacOS/Scanner cli --driver apple')"
+assert_eq "shape: path inside a remote container is clean" "" \
+  "$(kind "kubectl exec deploy/web -c php -- /var/www/html/bin/drush php:eval 'echo 1;'")"
+assert_eq "shape: ../ climbing out is clean" "" \
+  "$(kind "jq -r '.answer' ../.claude/projects/x/tool-results/a.txt")"
+assert_eq "shape: bare .. is clean" "" "$(kind 'ls ..')"
+assert_eq "shape: ../ that stays inside is clean" "" "$(kind 'cat tmp/../README.md')"
+assert_eq "shape: cd out of a worktree is clean (6.9)" "" "$(kind 'cd ../../..')"
+assert_eq "shape: git -C a sibling worktree is clean (6.9)" "" \
+  "$(kind 'git -C ../feat-x status --short')"
+assert_eq "shape: <( inside single quotes is clean (6.10)" "" "$(kind "grep -E '<(foo)' tmp/x")"
+assert_eq "shape: << inside single quotes is clean (6.10)" "" "$(kind "grep -q '<<<<<<<' tmp/x")"
+assert_eq "shape: escaped \\\$( inside double quotes is clean (6.10)" "" \
+  "$(kind 'sed -i "s/\$(name)/value/" tmp/x')"
+assert_eq "shape: jq // operator is clean (6.10)" "" "$(kind "jq -r '.foo // empty' tmp/x.json")"
+assert_eq "shape: quoted prompt starting with slash is clean (6.10)" "" \
+  "$(kind 'claude -p "/embo:start"')"
+assert_eq "shape: tilde inside quotes is clean (6.10)" "" "$(kind "grep -E '[a-z~]' tmp/x")"
+assert_eq "shape: plain command is clean"  ""      "$(kind 'git status')"
+assert_eq "shape: relative path is clean"  ""      "$(kind 'cat tmp/x.log')"
+assert_eq "shape: /dev/null is clean"      ""      "$(kind 'ls 2>/dev/null')"
+assert_eq "shape: > /dev/null redirect is clean" "" "$(kind 'ls > /dev/null')"
+assert_eq "shape: /dev/null argument is read-block" "read-block" \
+  "$(kind 'curl -s --max-time 2 -o /dev/null http://localhost:9090/-/ready')"
+assert_eq "shape: until loop is parse" "parse" \
+  "$(kind 'until curl -sf --max-time 2 http://localhost:9090/-/ready; do sleep 1; done')"
+assert_eq "shape: while loop is parse" "parse" "$(kind 'while true; do ls; done')"
+assert_eq "shape: for loop after && is parse" "parse" "$(kind 'ls && for f in a b; do echo x; done')"
+assert_eq "shape: select is parse" "parse" "$(kind 'select x in a b; do echo x; done')"
+assert_eq "shape: a word starting 'for' is clean" "" "$(kind 'format-check tmp/x')"
+assert_eq "shape: grep for 'while' is clean" "" "$(kind 'grep while tmp/x')"
+assert_eq "shape: abs path inside proj is clean" "" "$(kind "cat $_TS/proj/a.txt")"
+assert_eq "shape: ~ path inside proj is clean" "" "$(kind 'cat ~/proj/a.txt')"
+assert_eq "shape: = in an argument is not an env prefix" "" "$(kind 'grep a=b file')"
+assert_eq "shape: PATH= after a quoted | is clean (6.10)" "" "$(kind 'grep -E "a|PATH=x" tmp/x')"
+assert_eq "shape: NAME=1 after a quoted ; is clean (6.10)" "" "$(kind "grep -n 'foo; PUBLISHES=1' tmp/x")"
+assert_eq "shape: loop word after a quoted | is clean (6.10)" "" "$(kind "grep -E 'x|while ' tmp/x")"
+assert_eq "shape: bash -c after a quoted & is clean (6.10)" "" "$(kind 'grep "a& bash -c" tmp/x')"
+assert_eq "shape: env prefix after a real | is read-block" "read-block" "$(kind 'ls | FOO=1 cat')"
+assert_eq "shape: env prefix after an escaped quote and real ; is read-block" "read-block" \
+  "$(kind 'echo \"a; FOO=1 ls')"
+has() { case "$1" in *"$2"*) echo yes ;; *) echo no ;; esac; }
+_MSG="$(HOME="$_TS" shape_reason 'bash -c ls' "$_TS/proj")"
+assert_eq "shape: reason names the way out" "yes" "$(has "$_MSG" '! <command>')"
+_MSG="$(HOME="$_TS" shape_reason 'while true; do ls; done' "$_TS/proj")"
+assert_eq "shape: loop reason points to a plain check" "yes" "$(has "$_MSG" 'one plain check')"
+
+# read_block_on <proj>: any settings layer sets the flag
+assert_eq "read block off with no settings" "no" "$(HOME="$_TS" read_block_on "$_TS/proj")"
+mkdir -p "$_TS/proj/.claude"
+printf '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}' > "$_TS/proj/.claude/settings.local.json"
+assert_eq "read block on from a project layer" "yes" "$(HOME="$_TS" read_block_on "$_TS/proj")"
+rm -rf "$_TS"
+
+# ---- 6.3 shape guard through the full hook I/O ----
+guard_hook() { # <home> <proj> <command> -> permissionDecision or "none"
+  local o
+  o="$(HOME="$1" run_hook "$(jq -n --arg c "$3" --arg p "$2" '{tool_name:"Bash",tool_input:{command:$c},cwd:$p}')")"
+  [ -n "$o" ] && printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision' || printf 'none'
+}
+_TG="$(mktemp -d)"; mkdir -p "$_TG/.claude" "$_TG/proj"
+printf '{"permissions":{"allow":["Bash(ls *)","Bash(git push *)"],"deny":["Bash(git push origin main *)"]}}' \
+  > "$_TG/.claude/settings.json"
+
+assert_eq "guard: fallthrough + \$( ) -> deny" "deny" \
+  "$(guard_hook "$_TG" "$_TG/proj" 'weirdcmd "$(date)"')"
+assert_eq "guard: plain unknown command -> still no output" "none" \
+  "$(guard_hook "$_TG" "$_TG/proj" 'weirdcmd123')"
+assert_eq "guard: allowed + env prefix, read block off -> allow" "allow" \
+  "$(guard_hook "$_TG" "$_TG/proj" 'FOO=1 ls -la')"
+assert_eq "guard: deny rule keeps its reason" "a subcommand matches a deny rule" \
+  "$(HOME="$_TG" run_hook "$(jq -n --arg p "$_TG/proj" '{tool_name:"Bash",tool_input:{command:"git push origin main"},cwd:$p}')" \
+     | jq -r '.hookSpecificOutput.permissionDecisionReason')"
+
+printf '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}' > "$_TG/.claude/settings.local.json"
+assert_eq "guard: allowed + env prefix, read block on -> deny" "deny" \
+  "$(guard_hook "$_TG" "$_TG/proj" 'FOO=1 ls -la')"
+assert_eq "guard: allowed + outside path, read block on -> allow" "allow" \
+  "$(guard_hook "$_TG" "$_TG/proj" 'ls ~/.ssh')"
+assert_eq "guard: unlisted command with an outside path -> no output (normal dialog)" "none" \
+  "$(guard_hook "$_TG" "$_TG/proj" 'weirdcmd /var/www/html/bin/drush')"
+assert_eq "guard: allowed + inside path, read block on -> allow" "allow" \
+  "$(guard_hook "$_TG" "$_TG/proj" 'ls -la tmp')"
+assert_eq "guard: readiness loop with -o /dev/null, read block on -> deny" "deny" \
+  "$(guard_hook "$_TG" "$_TG/proj" 'until curl -sf --max-time 2 -o /dev/null http://localhost:9090/-/ready; do sleep 1; done')"
+assert_eq "guard: allowed + /dev/null redirect, read block on -> allow" "allow" \
+  "$(guard_hook "$_TG" "$_TG/proj" 'ls -la tmp 2>/dev/null')"
+assert_eq "guard: disabled switch restores fallthrough" "none" \
+  "$(EMBO_SHAPE_GUARD_DISABLED=1 guard_hook "$_TG" "$_TG/proj" 'weirdcmd "$(date)"')"
+_R="$(HOME="$_TG" run_hook "$(jq -n --arg p "$_TG/proj" '{tool_name:"Bash",tool_input:{command:"bash -c ls"},cwd:$p}')" \
+      | jq -r '.hookSpecificOutput.permissionDecisionReason')"
+assert_eq "guard: reason starts with the guard name" "embo shape guard:" "${_R:0:17}"
+rm -rf "$_TG"
+
+# ---- 027/9.1 registration carries a short time limit ----
+# Without one a hook that never returns holds the call for the default
+# 600 seconds.
+assert_eq "hooks.json: approve-compound time limit is 10 s" "10" \
+  "$(jq -r '.hooks.PreToolUse[].hooks[] | select(.command | contains("approve-compound.sh")) | .timeout' "$HERE/hooks.json")"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

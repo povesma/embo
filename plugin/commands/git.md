@@ -236,7 +236,12 @@ Using the active style definition above, generate a commit message:
 
 #### Step 5: Commit
 
-Print the generated message in a fenced block, then immediately run `git commit -m "$(cat <<'EOF' ... EOF)"`.
+Print the generated message in a fenced block. Then write it, unchanged,
+to `tmp/git-commit-msg-<timestamp>.txt` with the Write tool and
+immediately run `git commit -F tmp/git-commit-msg-<timestamp>.txt`.
+Never build the message inline with `-m "$(cat <<'EOF' ... EOF)"`: a
+heredoc inside a command substitution stops for an approval prompt, and
+the privacy check reads a message only from `-m` text or a `-F` file.
 
 **No skill-level confirmation gate.** Claude Code's harness already prompts "allow this command?" before every Bash tool call — that is the single confirmation point. Adding an AskUserQuestion before the commit would double-prompt the user for the same decision. The user can deny the harness prompt to reject or edit.
 
@@ -348,7 +353,14 @@ Rules:
 
 #### Step 6: Create PR
 
-Print the generated description in a fenced block, then immediately run `gh pr create --title "..." --body "$(cat <<'EOF' ... EOF)"`. Same harness-gate principle as commit mode — no skill-level confirmation. The user sees the full command (including title + body) in the harness permission prompt and can deny it there.
+Print the generated description in a fenced block. Then write the body,
+unchanged, to `tmp/git-pr-body-<timestamp>.md` with the Write tool and
+immediately run `gh pr create --title "..." --body-file tmp/git-pr-body-<timestamp>.md`.
+Never inline the body with `--body "$(cat <<'EOF' ... EOF)"`, for the
+same two reasons as in commit mode. Same harness-gate principle as
+commit mode — no skill-level confirmation: the user sees the title in
+the command's permission prompt and the body in the file write, and can
+deny either.
 
 If `gh` is not available, print the description with instruction: "gh CLI not found. Copy the description above and paste it when creating the PR manually."
 
@@ -577,6 +589,7 @@ approval and the new file makes the recovery attempt visible in the
 | 7 | branch reconcile refused | nothing | fix working tree, re-plan |
 | 8 | tag create or push failed | merged to `<base>` | re-run (checks tag state) |
 | 9 | Release create failed | merged + tag pushed | re-run (checks release state) |
+| 10 | privacy check refused or failed | whatever the message says was done | fix the findings (or allow-list a reviewed one), re-plan |
 
 **Guardrail for the skill:** when the previous delivery exit code is
 non-zero AND `mode: release`, tell the user which step is left before

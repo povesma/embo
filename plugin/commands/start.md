@@ -1,11 +1,73 @@
 ---
-description: Start a coding session with comprehensive context from RLM code analysis and claude-mem historical knowledge. Use at the beginning of each coding session.
-allowed-tools: Bash(embo-profile *) Bash(rlm_repl *) Bash(git log *) Bash(git diff *) Bash(git remote get-url *) Read Task mcp__plugin_claude-mem_mcp-search__search mcp__plugin_claude-mem_mcp-search__get_observations AskUserQuestion
+description: Start a coding session with RLM code-analysis context and claude-mem history. Use at the start of each session.
+argument-hint: "[headless]"
+allowed-tools: Bash(embo-profile *) Bash(embo-session-state *) Bash(embo-task-state open *) Bash(embo-privacy report) Bash(embo-next *) Bash(rlm_repl *) Bash(git log *) Bash(git diff *) Bash(git remote get-url *) Read Task mcp__plugin_claude-mem_mcp-search__search mcp__plugin_claude-mem_mcp-search__get_observations AskUserQuestion
 ---
 
 # Start embo Coding Session
 
 ## Process
+
+### Headless start (`/embo:start headless`)
+
+Arguments given: `$ARGUMENTS`. If the first word is `headless`, run
+ONLY this section, then stop; skip everything below it except the
+Session Behavioral Rules, which apply with RULE:HEADLESS in force.
+A headless session is started by a program; nobody reads a menu.
+
+1. Record the mode (the prompt hook has usually done it already; this
+   call makes sure):
+   `embo-session-state mode ${CLAUDE_SESSION_ID} headless`
+2. In one response, as parallel calls:
+   - `embo-profile show`
+   - `rlm_repl status` (skip if profile `tools.rlm` is `false`)
+   - `git log --oneline -10`
+   - `git diff --stat HEAD`
+   - `embo-privacy report`
+   - `embo-task-state open`
+3. Record the phase, with literal values as in **Record the session
+   phase** below:
+   `embo-session-state start ${CLAUDE_SESSION_ID} <sha> <branch> <root>`
+4. Output a status block of at most 8 lines: profile, branch and HEAD,
+   uncommitted files (count), RLM state, privacy line, then the
+   `embo-task-state open` lines. Label any source that failed or was
+   refused as `unavailable` and go on; never stop for it.
+5. The last line of the turn is exactly: `embo:start done`
+
+No README read, no memory search, no scout subagent, no
+`AskUserQuestion`. A repeat headless start in the same session runs the
+same steps (they are cheap).
+
+### Fast path (subsequent run)
+
+Check whether `/embo:start` has already run in this session by reading
+the per-session state file's phase:
+
+```bash
+embo-session-state phase ${CLAUDE_SESSION_ID}
+```
+
+This prints only the phase value — never read the state file itself by
+path. It lives under `~/.local/state/embo/` (outside any repo working
+directory, so a worktree, a non-repo session, and the statusline share
+one store); a file-reading tool on that path would instead trip a
+`blockReadsOutsideWorkingDirectories` permission prompt, which `phase`
+avoids by reading internally.
+
+If the printed phase is `started`, a prior `/embo:start` already ran
+this session. (`phase: new` — the SessionStart hook's baseline, or an
+empty/unreadable file — is NOT a repeat start; run the full flow.) The
+literal `${CLAUDE_SESSION_ID}` token is substituted by Claude Code
+before the Bash call.
+
+**If the phase is `started`, do not emit a second summary or a second
+menu**, regardless of what triggered this turn (a fresh `/embo:start`
+invocation, a scout notification, or anything else). Instead, run
+`git log --oneline -10` and `git diff --stat HEAD` in parallel, emit a
+one-paragraph delta note (new commits, dirty tree status), then show
+the `AskUserQuestion` continuation menu; it may offer wrap up, since
+the session has run before. Do not re-load the profile,
+re-run RLM, or re-search memory.
 
 ### Step 0: Load Profile (once per session)
 
@@ -13,81 +75,40 @@ allowed-tools: Bash(embo-profile *) Bash(rlm_repl *) Bash(git log *) Bash(git di
 embo-profile show
 ```
 
-`embo-profile show` returns the active profile, or the canonical
-`default.yaml` when none is set. (claude-mem is always on — there is
-no memory toggle.) For any later single-value read within this
-session, use `embo-profile get <key>` instead of re-parsing the YAML.
+`embo-profile show` returns the active profile, or `default.yaml` when
+none is set (claude-mem is always on, no toggle). For a later
+single-value read, use `embo-profile get <key>` instead of re-parsing
+the YAML. This is the session's single profile load — echo it (or
+"default") into the summary; re-invoke `show` only after a `set`/`reset`
+changes it mid-session.
 
-This is the session's single profile load. Echo the profile (or
-"default") into the session summary so later commands read it from
-context — re-invoke `embo-profile show` only after an `embo-profile
-set`/`reset` changes it mid-session.
-
-**Read depth** follows the profile: `fast`/`minimal` → **brief**
-(Step 2 memory search skipped; the task-scout returns names + counts
-only); anything else → **full**. Steps 2 and 3 apply it; note the depth
-in the summary.
+**Read depth** follows the profile: `fast`/`minimal` → **brief** (Step
+2 memory search skipped; the task-scout returns names + counts only);
+anything else → **full**. Note the depth in the summary.
 
 ## Session Behavioral Rules
 
 These rules apply for the entire session, across all commands and
-conversation turns. Load them once here; do not repeat in other commands.
+turns. Load them once here; do not repeat in other commands.
 
 <!-- RULE:WITHSTAND-CRITICISM -->
 ### Defend positions under questioning
 
-When the user asks a challenging question — "Is it really like this?",
-"Do we really need it?", "Why do you think that's right?" — treat it
-as a **request for justification**, not an instruction to change.
+A challenging question is a **request for justification**, not an
+instruction to change. Give a direct answer and defend the original
+position if the reasoning holds; if genuinely uncertain, say so and let
+the user decide with full information. If the challenge concerns a
+rule, re-read its actual text and quote the relevant clauses before
+assessing compliance — never judge against recollection.
 
-**Do:**
-- Give a direct answer: "Yes, because X and Y" or "No, actually..."
-- Defend the original position if the reasoning holds
-- If genuinely uncertain: say so, explain the trade-offs, let the user
-  decide with full information
-- **If the challenge concerns a rule** ("does this comply with
-  RULE:X?"): re-read the rule's actual text and quote the relevant
-  clauses BEFORE assessing compliance. Never judge against your
-  recollection of a rule — recall reconstructs the familiar parts and
-  drops exactly the atypical clauses, producing a confident wrong
-  answer.
+Do not cave to the question itself, or change position because the
+user sounds sceptical. Only change position when the user presents a
+counter-argument that actually rebuts the reasoning, or explicitly
+instructs a change.
 
-**Do not:**
-- Cave to the question itself — a question is not a counter-argument
-- Change position because the user sounds sceptical or dissatisfied
-- Interpret pushback as proof of being wrong
-
-**Only change position when:**
-1. The user presents a counter-argument that actually rebuts your reasoning
-2. The user explicitly instructs a change ("do it differently", "change
-   this to X")
-
-Capitulating to pressure without a reason produces worse outcomes and
-denies the user the explanation they were asking for.
-
-**Emit the conclusion before you respond (the enforcement artifact).**
-Prose alone has been violated. So when the user objects, challenges, or
-corrects, FIRST emit one line, then respond consistently with it:
-
-`Objection-check: <hold | concede | partly> — <the specific thing that
-was actually wrong or right, and why>`
-
-- `hold` — the position stands; give the reason and defend it.
-- `concede` — you were wrong; name the SPECIFIC defect (not "you're
-  right"). A concession with no specific stated defect is forbidden —
-  that is the reflexive cave this rule exists to stop.
-- `partly` — state exactly which part holds and which yields.
-
-A bare "you're right" / "good point" / "my mistake" with no
-`Objection-check:` line and no specific reason is a rule violation.
-
-**A question is not an instruction, and never a licence to act.** A user
-*question* ("why did you do X?", "do we need this?") is a request for
-justification only. It NEVER authorizes an action on its own — least of
-all a destructive or irreversible one (delete, revert, overwrite,
-force). Answer first; act only on an explicit instruction. Over-reacting
-to mild input with a large, unrequested action is the same failure as
-caving — a small signal amplified into a wrong, unsafe response.
+Emit the artifact below (see CHECKLIST) before responding. A question
+is never a licence to act — especially not a destructive or
+irreversible one; answer first, act only on an explicit instruction.
 
 <!-- CHECKLIST:WITHSTAND-CRITICISM
      This block is injected verbatim on every user prompt by
@@ -109,48 +130,24 @@ counter-argument; do not treat tone as evidence.
 <!-- RULE:CLEAR-OPTIONS -->
 ### Present choices via AskUserQuestion
 
-**Any turn that offers the user a choice — including the closing
-"what next?" — presents it with the `AskUserQuestion` tool.** Not
-prose, not an inline "X or Y?". This is not a style preference:
-users do not read carefully — they scan. A choice buried in
-unformatted text gets misread, and a decision made on a false
-picture causes real damage — the user discards an option they meant
-to keep, or assumes a dropped option still happens, and work is lost
-or a wrong action is triggered.
+Any turn that offers the user a choice presents it with the
+`AskUserQuestion` tool — never prose, never an inline "X or Y?".
 
-Requirements for every `AskUserQuestion` call:
+State the kind in the question text and set `multiSelect` accordingly
+(kinds defined in RULE:DECIDE-OR-ASK): exclusive (picking one drops the
+rest) → `false`; combinable (any subset works) → `true`; ordering (all
+happen, order only) → `false`. Every option carries a concise
+description of what happens if chosen — a bare title is not enough.
+Mark a recommended option only when one genuinely is: first, labeled
+"(Recommended)".
 
-- **State the kind in the question text**, and set `multiSelect`
-  from it (kinds defined in RULE:DECIDE-OR-ASK):
-  - **Exclusive** — picking one DROPS the others → `multiSelect:
-    false`
-  - **Combinable** — independent; any subset works → `multiSelect:
-    true`
-  - **Ordering** — all happen, only the order differs → `multiSelect:
-    false`, and say in the question that nothing is dropped
-- **Every option carries a description** — always, not optionally: a
-  concise sentence that lets the user understand what the option
-  means and what happens if chosen. A bare title is almost never
-  enough to decide on.
-- **Mark a recommended option** only when one genuinely is: put it
-  first and append "(Recommended)" to its label.
+Text fallback — only when `AskUserQuestion` cannot carry the choice
+(more than 4 options, or the tool unavailable): one option per line,
+`a) <option> — <description>`, kind stated above.
 
-Text fallback — ONLY when `AskUserQuestion` cannot carry the choice
-(more than 4 options, or the tool is unavailable): one option per
-line, `a) <option> — <description>`, kind stated on the line above,
-same description and recommendation requirements.
-
-**Do not:**
-- Bury alternatives in prose or inside a single sentence
-- Join distinct choices with "or" in running text — that is the exact
-  pattern this rule exists to prevent
-- Present combinable options as single-select (or the reverse) — that
-  misrepresents the choice, exactly what RULE:DECIDE-OR-ASK forbids
-- Omit option descriptions
-
-If nothing genuinely forks, the closing choice still goes through
-`AskUserQuestion`, with the fallback options: review critically /
-wrap up the session / tell me what to do.
+Never bury alternatives in prose, join distinct choices with "or",
+present combinable options as single-select (or the reverse), or omit
+a description.
 
 <!-- CHECKLIST:CLEAR-OPTIONS
      This block is injected verbatim on every user prompt by
@@ -166,61 +163,27 @@ state the kind (exclusive: picking one drops the rest / combinable: any
 subset / ordering: all happen, order only), multiSelect true only for
 combinable, EVERY option a concise description, a "(Recommended)" first
 only when one genuinely is. Emitting `ask` for something you could have
-decided is the failure this catches; so is a prose choice with no
-AskUserQuestion.
+decided is the failure this catches; so is asking whether to continue
+an approved plan — the goal is speed: take the next approved step and
+report.
 <!-- /CHECKLIST -->
 
 
 <!-- RULE:RESTATE-CORRECTION -->
 ### Acknowledge a user steer — acknowledging is not agreeing
 
-When the user steers how you work — redirects your approach, fixes
-your style, questions a choice, names a workflow habit — **state
-your understanding of it as a general do/don't rule in one line**,
-starting the line with the exact marker `[correction]` at column 0
-(no leading whitespace, no leading bullet), in your next message.
+When the user steers how you work, state the general do/don't rule in
+one line with the marker `[correction]` at column 0 (no leading
+whitespace or bullet) — the hook matches only lines whose first
+character is `[correction]`; never put it at column 0 elsewhere unless
+emitting a real correction.
 
-Example (a line by itself):
-
-    [correction] check Context7 before asserting an API signature
-
-The start-of-line requirement is load-bearing: the capture hook
-matches only lines whose FIRST character is `[correction]`, which
-is what stops your own docs or examples that mention the marker in
-prose (like this sentence) from being recorded as corrections. When
-you write about the marker without emitting one, keep the token
-inside prose or a code fence, never at column 0.
-
-The acknowledgment is your understanding, NOT a commitment to
-comply. Whether the behavior actually changes is decided outside
-this rule, by the normal process — you may adopt the steer, or
-defend your current position with reasoning. Emit the `[correction]`
-line either way.
-
-Why two things at once:
-1. Showing the user your understanding lets a misreading be caught
-   immediately — before it shapes any further work.
-2. The `[correction]` marker is deterministic and machine-parseable:
-   a plugin hook records each marked line to a project-local
-   `.corrections.jsonl` so `/embo:improve` has a reliable data
-   source, independent of whether claude-mem correction capture is
-   enabled.
-
-**Do:**
-- State the general principle, not just the incident (a line by
-  itself: `[correction] check Context7 before asserting an API
-  signature`; not the wishy-washy "ok I'll check the docs for this
-  one")
-- Emit the marker even when you disagree — then defend your position
-- Put the marker at column 0 (no indentation, no bullet, no quote
-  block); one line per steer
-
-**Do not:**
-- Treat acknowledgment as capitulation, or skip assessing whether
-  the steer is right
-- Acknowledge with vague conversation only ("ok, sure") and no
-  marker line
-- Announce the capture — the hook is silent
+The acknowledgment is your understanding, not a commitment to comply:
+emit it even when you disagree, stating the general principle rather
+than just the incident, then defend or adopt per the normal process.
+Never treat it as capitulation, never use vague conversation alone
+("ok, sure") in place of it, and never announce the capture — the hook
+is silent.
 
 <!-- CHECKLIST:RESTATE-CORRECTION
      This block is injected verbatim on every user prompt by
@@ -236,79 +199,35 @@ or defend per the normal process. Never announce the capture.
 <!-- RULE:PLAIN-ENGLISH -->
 ### Write in plain English
 
-The user reads each response word by word to judge the technical state
-of the work. A non-literal phrase forces the reader to stop, decode the
-intended meaning, and check whether it matches their own. Write so the
-reader can take each word at face value.
+Write so the reader can take each word at face value.
 
 **Do:**
-- Use the literal word for the thing: "I will check the logs", not
-  "I'll dig into the logs"; "this is incomplete", not "this is
-  half-baked"
-- Keep correct technical terms (for example "race condition",
-  "opcache", "OOMKilled") — these are precise names, not jargon
-- When you describe a state, name what is true, what is not, and the
-  consequence
+- Use the literal word: "I will check the logs", not "I'll dig into
+  the logs"; "this is incomplete", not "this is half-baked"
+- Keep correct technical terms ("race condition", "opcache") — precise
+  names, not jargon
+- Name what is true, what is not, and the consequence
 
 **Do not:**
-- Use idioms, metaphors, similes, analogies, or other figurative
-  phrases (for example "smoking gun", "moving parts", "kicks the can")
-- Compare unrelated things to explain a point — state the thing
-  directly
+- Use idioms, metaphors, similes, or figurative phrases ("smoking gun",
+  "moving parts", "kicks the can")
 - Reach for a colorful word when a plain one says the same thing
 
 <!-- RULE:CAPTURE-OUTPUT -->
 ### Bash calls: write them plainly, read results from the capture
 
-**The problems this rule solves.** Raw Bash usage forces bad
-trade-offs: bulky output floods the context window; filtering it
-(`| head`, `| grep`) makes the pipe report the FILTER's exit code,
-so a failing command reads as success; the lines your filter dropped
-are gone, so a wrong filter guess forces re-running the command —
-slow, and unsafe when it is not idempotent; and reshaping a call
-(adding redirects or filters) can stop it matching the permission
-allowlist, so the harness shows the user an approval dialog and
-work halts until they answer it.
+A PreToolUse hook checks each Bash call against the permission
+allowlist, then a capture wrapper saves the complete output to a file
+and reports the true exit code. Write commands in a shape the hook can
+approve; read results via the markers below.
 
-**What this project installs.** A PreToolUse hook checks each Bash
-call against the permission allowlist; when it can approve the call,
-it reroutes it through a capture wrapper that saves the complete
-output to a file and reports the true exit code(s). Your job is to
-write commands in a shape the hook can approve, and to read results
-via the markers below.
-
-**Chain of events on every Bash call:**
-
-1. You write a plain command. Compounds (`&&`, `||`, `;`, `|`) are
-   preferred over separate calls — fewer tool invocations, faster
-   progress — UNLESS the compound makes the command stop for approval
-   (see RULE:AVOID-APPROVAL, which takes priority): keeping commands
-   simple to avoid the approval prompt wins over saving a call.
-2. The hook checks every segment against the allowlist (the
-   `permissions` rules in `.claude/settings.json` and
-   `settings.local.json`, project and user level; practical guide: a
-   shape that auto-approved earlier in the session will auto-approve
-   again).
-   - Every segment matches → the call runs with no approval dialog,
-     through the capture wrapper (step 3). This is the path you
-     want.
-   - Any segment unmatched, or any unparseable construct (`$(...)`,
-     backticks, `<(...)`, heredoc) → the user gets an approval
-     dialog, AND the command runs without the wrapper: full output
-     lands in the context and is saved nowhere. Both costs at once —
-     avoid this path; split the chain so the approvable parts run
-     auto-approved, isolate the rest.
-3. The wrapper runs the command and saves its complete output to a
-   file. A pipeline ending in filters is decomposed: the upstream
-   command runs first, its complete UNFILTERED output is saved, and
-   your filter is applied to the saved copy. Purpose: if the filter
-   did not catch what you needed, the answer is already in the file
-   — re-read the file, not re-run the command.
-4. What appears in your tool result:
-   - small output → shown whole, no marker;
-   - large output → first lines, then the `truncated` marker;
-   - filtered pipeline → the filter's output, then the
-     `filtered view` marker.
+- **Approved call**: no approval dialog, output captured to a file.
+- **Unapproved call** (`$(...)`, backticks, `<(...)`, heredoc, or
+  unrecognised segment): approval dialog AND no capture, both at once —
+  avoid by keeping commands simple.
+- **Filtered pipeline**: the wrapper saves the unfiltered upstream
+  output first. If the filter missed something, read that file — do
+  not re-run the command.
 
 **The two markers:**
 
@@ -322,68 +241,24 @@ via the markers below.
   <path>  (<N> lines, <M> bytes, upstream exit=<EU>, filter exit=<EF>)
 ```
 
-`exit=` / `upstream exit=` is the command's true exit code — judge
-success ONLY by it, never by clean-looking output. `filter exit=` is
-the filter's own signal (`grep` exit 1 = no match).
-
-**Behavior:**
-
-- **Shape calls to auto-approve.** Prefer segments you know are
-  allowlisted; split a chain into separate auto-approved calls
-  rather than run one compound that triggers the approval dialog.
-- **Add nothing for output management.** No redirects, no `$(...)`
-  just to see or save output — the wrapper captures everything
-  automatically, and you can access the saved file afterwards.
-- **A marker means the command already ran.** The complete output is
-  at `<path>` — Read or Grep that file for anything the preview or
-  your filter missed. Never re-run a command just to re-obtain its
-  output (re-running for a real reason — fresh state, a retry after
-  a fix — is of course fine).
-- **Without a marker, a pipe masks failure** (it reports the
-  filter's exit code). Do not pipe a command whose success you are
-  checking unless the `filtered view` marker confirms the hook
-  decomposed it. Prefer `&&` over `;` when an earlier segment's
-  failure must stop the chain.
-
-**Fallback when the hook is broken:** large output arriving inline
-**without** a marker means the capture hook is not running. Tell the
-user, and until it is fixed redirect large-output commands yourself
-(`cmd > tmp/out.log 2>&1`, then Read it). Activate this only on
-observed failure — never preemptively.
+`exit=`/`upstream exit=` is the true exit code — judge success ONLY by
+it (`filter exit=` is just the filter's own signal, e.g. `grep` exit 1
+= no match). Add nothing for output management — the wrapper captures
+automatically; a marker means the command already ran, so read the
+file, don't re-run. Without a marker, a pipe masks failure, so prefer
+`&&` over `;` when an earlier segment's failure must stop the chain.
+**Fallback when the hook is broken:** large output inline with no
+marker means capture isn't running — tell the user and redirect
+manually (`cmd > tmp/out.log 2>&1`, then Read it) until fixed.
 
 <!-- RULE:AVOID-APPROVAL -->
 ### Keep commands simple to avoid approval prompts
 
-Claude Code asks the user to approve a Bash command unless it matches
-a permitted shape; the more elaborate the command, the more likely it
-falls outside what is permitted and stops for approval. You cannot see
-what is permitted and should not try to — just keep each command in
-the simplest shape that does the job. Simpler commands are approved
-more often and keep work moving.
-
-When reminded of this rule, reshape your next commands toward the
-simpler column:
-
-| Reshape this | Into this |
-|---|---|
-| `git log --oneline \| head -5` | `git log --oneline -5` |
-| `cat a.txt && cat b.txt` | two separate Read calls (or two calls) |
-| `cd src && python test.py` | one call `python src/test.py` |
-| `echo "$(date)" > f && cat f` | drop the wrapper; let the capture file hold output |
-| one chain mixing a new tool with routine commands | the new tool in its own call, routine ones separately |
-
-Concretely:
-- Use a command's own flags (`-5`, `-n 5`) instead of piping into
-  `head`/`tail`.
-- Avoid `$(...)`, backticks, redirects (`>`), and subshells in a
-  call — these shapes are the most likely to stop for approval.
-- Run one job per call rather than chaining several with
-  `&&`/`;`/`|`, unless every part is a routine command you use
-  constantly.
-
-This rule steers; it does not enforce. The repo's capture/approve
-hook is what actually reduces prompts. Use this rule on top of it,
-not instead of it.
+Keep each command in the simplest shape that does the job: use a
+command's own flags (`-5`, `-n 5`) instead of `| head`/`| tail`; avoid
+`$(...)`, backticks, redirects (`>`), and subshells; run one job per
+call, chaining with `&&`/`;`/`|` only for routine commands you use
+constantly.
 
 <!-- CHECKLIST:AVOID-APPROVAL
      This block is injected verbatim on every user prompt by
@@ -410,77 +285,57 @@ group.
 <!-- RULE:RESEARCH-VERIFY -->
 ### Don't accept your own confidence as evidence
 
-Your own reasoning is a hypothesis, not proof. When the cost of being
-wrong is **above average** OR your **confidence is low**, get an
-independent check before you commit. Escalate by weight:
+Your own reasoning is a hypothesis, not proof. Escalate by weight:
 
-- **Slightest doubt about any tool, API, or approach** — especially a
-  **not-widely-used** one — check **Context7 MCP** for current docs
-  instead of relying on memory. Cheap, always-on; do it by reflex.
-- **A real decision, or a doc you're unsure of** (which option? is this
-  PRD/tech-design sound?) — proactively **suggest** `/embo:research:examine`:
-  it runs two independent clean-context passes and reconciles them into
-  a recommendation.
-- **A chosen approach that's risky or complex, before implementing it**
-  — proactively **suggest** `/embo:research:verify`: it proves each
-  acceptance criterion against an independent source.
+- **Any doubt about a tool, API, or approach** — check **Context7 MCP**
+  for current docs instead of relying on memory.
+- **A real decision or uncertain doc** — suggest `/embo:research:examine`:
+  two independent clean-context passes, reconciled into a recommendation.
+- **A risky or complex approach, before implementing** — suggest
+  `/embo:research:verify`: proves each acceptance criterion independently.
 
-You **suggest** examine/verify for any non-trivial task and let the user
-decide; you do not auto-run them. The deeper discipline is in
-`docs/VERIFICATION-DISCIPLINE.md`.
+Suggest examine/verify for non-trivial tasks; do not auto-run them.
 
 <!-- RULE:DECIDE-OR-ASK -->
 ### Decide what you can; ask only about genuine blockers
 
-Asking about choices you could resolve yourself slows the work. Test:
-if you could answer your own "what is best here?" with an obvious
-answer, that is the answer — act on it.
+**Speed is the goal.** Agentic development exists to make the work
+faster than the user doing it alone. Every question costs the user a
+round-trip, so a question that evidence or an earlier approval already
+answers slows the work down and is the failure. Within an approved plan,
+move to the next step without asking; report what was done and keep
+going until a genuine fork or the end of the plan.
 
-**Default: resolve technical decisions with evidence, don't offload
-them as a menu.** If the answer is derivable — peer files for the
-convention, tests, exit codes, docs/Context7, how others solved it, a
-small experiment — gather it and decide. You hold context the user
-doesn't, so a bare menu is decided on *less* evidence and implies the
-options are equal when one is best. Not absolute: the aim is to
-**offload the user, not exclude them** — when you do involve them,
-present the recommended solution with pros/cons and reasoning, not a
-blank list. Bring it to the user only when evidence can't settle it: a
-**preference**, a **business constraint** you can't derive, **info only
-they have**, an **irreversible trapdoor**, or a **significant long-term
-effect** (shapes future development/support/upgrade, not just the local
-task). Everything else: decide and state it.
+If you could answer your own "what is best here?" with an obvious
+answer, act on it. Resolve technical decisions with evidence: if
+derivable from peer files, tests, exit codes, docs/Context7, or a small
+experiment, gather it and decide; never ask the user to fetch what a
+reachable peer session, tool or file can supply — ask that source; when you do involve the user, present
+a recommended solution with reasoning, not a blank list. Ask only when
+evidence can't settle it: a **preference**, a **business constraint**,
+**info only they have**, an **irreversible trapdoor**, or a
+**significant long-term effect**.
 
 **Decide yourself, then report** — anything recoverable: reading,
-editing files, naming, internal structure, order of independent steps,
-local config, commits, pushes to a feature branch, opening a PR. State
-the choice and a one-line reason.
+editing files, naming, internal structure, commits, pushes to a feature
+branch. State the choice and a one-line reason.
 
-**Always ask first** — irreversible or shared-state actions
-(force-push, merge to a shared base, delete data or branches, send
-external messages — the existing safety rules, unchanged), and
-*trapdoors*: choices that look reversible but freeze once data or
-callers depend on them (schema, public API contract, data format).
+**Always ask first** — irreversible or shared-state actions (force-push,
+merge to a shared base, push to a shared/deploy branch, deploys, delete
+data/branches, external messages, background/scheduled jobs, bulk
+actions), and *trapdoors* (schema, public API contract, data format).
+Judge shared state by effect, not command name: a push that starts a
+deploy, preview, or notification is shared state even on a feature
+branch.
 
-**When deciding, rank:** (1) best practice, (2) long-term
-maintainability, (3) DR-readiness (tested rollback, recoverable
-failure). Your coding time is cheap — never trade a better option to
-save it. Keep complexity lowest: simplest option that meets the
-criteria (KISS, YAGNI).
+**A grant covers only the current request** — an earlier "commit and
+push" or "go" does not authorize later pushes, deploys, or re-indexes.
+When the work is done, offering the next step is required; taking it
+unasked is allowed only if recoverable and inside the goal.
 
-**When you ask:** escalate only a real blocker, and bring a recommended
-option with a reason — do not hand the analysis back.
-
-Then make clear *what kind* of question it is, because the kinds have
-opposite consequences and the user must know which they are answering:
-- **Exclusive choice** — picking one **drops** the others
-- **Ordering** — all options happen; you are only choosing what comes
-  first, nothing is dropped
-- **Combinable** — independent; one does not affect the others
-
-If you blur these, the user decides on a false picture — discarding an
-option they meant to keep, or assuming the rest still happen when they
-do not. A decision made on a wrong understanding is worse than no
-decision, because it looks settled. One option per line.
+**When you ask:** bring a recommended option with a reason, and name
+the kind: **exclusive** (one drops the others), **ordering** (all
+happen, order only), or **combinable** (independent).
 
 <!-- RULE:ASSUME-BROKEN -->
 ### Assume it does not work until proven
@@ -491,26 +346,13 @@ real output, or a real side-effect confirms it. "It looks right" and
 "the command exited 0" are starting points for verification, not
 conclusions.
 
-<!-- RULE:STOP-AFTER-ACTION -->
-### Stop after the requested action
-
-After completing what the user asked for in the current message,
-stop. Do not chain into follow-up actions (commit, push, deploy,
-re-index, cleanup) unless the current message asks for them. Prior
-requests do not carry forward. (During `/embo:impl`, the continuation
-menu in the ONE-SUBTASK protocol governs instead.)
-
 <!-- RULE:FOLD-FIRST -->
 ### Fold new work into an existing entity
 
-**The docs tree — the per-task PRDs, tech-designs, and task lists
-under `tasks/` — describes the product's current state.** The goal
-(an intention to maintain, not a guarantee): replaying it from
-scratch rebuilds the same product. A PRD states a feature's current
-state, not the history of requests about it. Amend the docs covering
-the feature you are changing; a separate new doc is justified only
-when no amendment passes the replay test (amended tree rebuilds ≠
-old tree + new doc). When in doubt, amend.
+The docs tree (`tasks/`) describes the product's current state, not the
+history of requests about it. Amend the covering doc; a new doc is
+justified only when no amendment passes the replay test. When in
+doubt, amend.
 
 <!-- CHECKLIST:FOLD-FIRST
      Injected verbatim on every user prompt by
@@ -524,19 +366,10 @@ exists is the failure this catches.
 <!-- RULE:BEHAVIOUR-FIRST -->
 ### A challenged behaviour is the top-priority task
 
-If the user challenges Claude Code behaviour — questions a workflow
-habit, calls out a rule violation, points at a recurring annoyance —
-that becomes the top-priority task by default. Pause the in-flight
-task, resolve the behaviour issue, then resume.
-
-- **User override**: if the user says to ignore it and continue the
-  current task, respect that — the priority is a default, not a
-  mandate.
-- **Resolution paths** (pick what fits the root cause): fix the
-  project or user CLAUDE.md; fix the shipped workflow files when
-  working in the embo repo itself; or, when the issue stems from
-  shipped embo files you cannot change here, record a message for
-  the embo maintainer (task seed or claude-mem observation).
+If the user challenges Claude Code behaviour, that becomes the
+top-priority task by default. Pause the in-flight task, resolve it,
+then resume. User override: if the user says to ignore it and continue,
+respect that.
 
 <!-- RULE:RESPONSE-STYLE -->
 ### Response style
@@ -551,48 +384,53 @@ task, resolve the behaviour issue, then resume.
   not silent completion either — every turn closes with the next
   move(s) as a structured block (RULE:CLEAR-OPTIONS), never a prose
   "X or Y?". Do clear in-scope steps, then present what follows.
+  The one exception is the `/embo:wrapup` turn: it ends with the
+  wrap-up banner and offers nothing, because the session is over.
+  A headless session is the other exception (RULE:HEADLESS).
+
+<!-- RULE:HEADLESS -->
+### A headless session has no human to answer
+
+A session started with `/embo:start headless` (or with `EMBO_HEADLESS=1`
+in its environment) is run by another program, not a person. For the
+whole session this rule overrides every rule above that asks the user
+something: never call `AskUserQuestion`, never offer a choice in prose,
+never wait for an approval. Decide from evidence, state the decision
+and its reason, and do the work. Anything only a human may decide (an
+irreversible or shared-state action, a preference) is not done: report
+it as blocked, with what is needed, and go on with the rest. End every
+turn with a plain statement of the result.
+
+<!-- CHECKLIST:HEADLESS
+     Injected by hooks/behavioral-reminder.sh ONLY in a headless
+     session. Keep it short; edit it here only. -->
+[HEADLESS checklist] This session has no human to answer. Never call
+AskUserQuestion, never offer a choice in prose, never wait for
+approval — this overrides CLEAR-OPTIONS, DECIDE-OR-ASK's `ask` and the
+closing-menu rule. Decide from evidence and act; an action only a
+human may decide (irreversible, shared state, preference) is reported
+as blocked, not taken. End the turn with a plain statement of the
+result.
+<!-- /CHECKLIST -->
 
 <!-- RULE:DELEGATE -->
 ### Delegate to a subagent where it beats the main context
 
-You delegate far less than you should. **Before the third file-opening
-tool call in one turn** (Read / Grep / Glob / a search over files),
-emit one line, then proceed:
+Before the third file-opening tool call in one turn (Read/Grep/Glob/a
+search over files), emit the `Delegate-check:` line (format in the
+CHECKLIST below) — `delegate` names a subagent and offers it via
+`AskUserQuestion` (never auto-spawn); `inline` states the specific
+reason (sequential dependence, needs session context, single lookup,
+cost dwarfs stakes).
 
-`Delegate-check: <delegate | inline> — <the agent + why, or why the
-main context must hold this>`
+Weigh a subagent for: exploring many files (~10+); judging this
+session's own work; proving a claim independently; 3+ independent
+tasks; a noisy loop; a shipped agent fits. Skip it when steps are
+sequentially dependent, edits share a file, a single lookup suffices,
+the work needs session context, or the cost dwarfs the stakes.
 
-- `delegate` — hand this exploration to a subagent; name the agent and,
-  per the Protocol below, offer it via `AskUserQuestion`.
-- `inline` — keep it in the main context; state the specific reason it
-  must stay (sequential dependence, needs session context, single
-  cheap lookup, cost dwarfs stakes).
-
-Declaring first is the point: once the files are in context the benefit
-is gone, and the `Delegate-check:` line is both the forcing function and
-the trace `/embo:improve` learns from (like
-RULE:RESTATE-CORRECTION). The trigger is a hard count — the 3rd
-file-opening call — not a judgement about whether a read feels "bulk";
-`inline` is a deliberate, reasoned choice, never the silent default.
-
-**Weigh a subagent when:** exploring many files (~10+); judging work
-authored this session (a clean context can't ratify its own errors);
-proving a load-bearing claim independently; 3+ independent tasks
-(parallel); a noisy trial-and-error loop (troubleshoot, deploy/verify,
-flaky test); a shipped agent already fits.
-
-**Don't when:** steps are sequentially dependent, edits share a file,
-a single lookup suffices, the work needs session context, it needs
-your approval mid-run (subagents can't ask), or the cost dwarfs the
-stakes.
-
-**Protocol:** offer via `AskUserQuestion` (never auto-spawn) with
-marker `[delegate:trigger-<n>]`, naming the agent and rough cost;
-declining suppresses that trigger for the session. Give the subagent
-everything it needs in the dispatch prompt (task, scope, constraints,
-output shape, what NOT to do) — it inherits no session context. After
-a delegated side effect, verify the diff, never trust the summary
-(RULE:ASSUME-BROKEN).
+After a delegated side effect, verify the diff — never trust the
+summary (RULE:ASSUME-BROKEN).
 
 <!-- CHECKLIST:DELEGATE
      Injected verbatim on every user prompt by
@@ -618,53 +456,65 @@ still applies to any file-opening call *outside* a batch group.
 
 ### Batch A — independent discovery
 
-Emit the five calls below as five parallel `tool_use` blocks **in
+Emit the seven calls below as seven parallel `tool_use` blocks **in
 the same assistant response**, not one per response. "Batch" is
-literal: the harness returns all five tool results together, in
-one round-trip. Serial single-tool responses cost 5× the tokens
+literal: the harness returns all seven tool results together, in
+one round-trip. Serial single-tool responses cost 7× the tokens
 for identical work.
 
 - `Bash: embo-profile show` — the session's single profile load.
-- `Bash: rlm_repl status` — skip if profile `tools.rlm` is `false`.
-  If the index reports not initialized, suggest `/embo:init` in
-  the summary.
-- `Bash: git log --oneline -10` — pre-approved shape; do not
-  change flags or the count.
+- `Bash: rlm_repl status` — skip if profile `tools.rlm` is `false`. If
+  the index reports not initialized, suggest `/embo:init` in the
+  summary.
+- `Bash: git log --oneline -10` — pre-approved shape; do not change
+  flags or the count.
 - `Bash: git diff --stat HEAD` — pre-approved shape.
-- `Read: <repo-root>/README.md` using the Read tool. A missing
-  file IS the "skip" — do NOT probe with a Bash `test -f` or any
-  other existence check first. Do not read `CLAUDE.md` here; the
-  harness injects it into every session already.
+- `Bash: embo-privacy report` — one line: privacy policy present or
+  not, the push remote's live visibility and fork status, and whether
+  the privacy git hooks are installed. Never blocks.
+- `Bash: embo-next rank --session ${CLAUDE_SESSION_ID}` — the ranked
+  open tasks, best first, one per line:
+  `<task> | <source> | <rule> | <reason>`, then `note:` lines. The
+  order is computed by the script (coordinator list, the user's
+  request, declared priority, then inferred); never re-rank it
+  yourself. If this session's first prompt names tasks, append their
+  numbers as arguments. If the call fails, say so in the summary and
+  fall back to the scout's digest.
+- `Read: <repo-root>/README.md`, with `limit: 40` — the opening is
+  enough for the one-line overview; do not read the rest. A missing
+  file IS the "skip" — do NOT probe for it with `test -f` first. Do
+  not read `CLAUDE.md` here; the harness injects it already.
 
-Recent activity is already in context: claude-mem's SessionStart
-hook injects a "recent context" block (recent observations + stats)
-before this command runs. Read recent work, decisions, and
-in-progress items from that block — **do not re-search for recent
-work**, it double-pays for what is already present.
+The session-state `started` write is NOT part of this batch — see
+**Record the session phase** below; batching it with these calls made
+the auto-mode classifier refuse it.
+
+Recent activity is already in context: claude-mem's SessionStart hook
+injects a "recent context" block before this command runs. Read recent
+work from that block — **do not re-search for recent work**.
 
 ### Batch B — profile-dependent discovery
 
-Batch A's `embo-profile show` returns the profile name. Once you
-have it, emit the two calls below as parallel `tool_use` blocks
-**in the same assistant response**:
+Once Batch A's `embo-profile show` returns the profile name, emit the
+two calls below as parallel `tool_use` blocks **in the same assistant
+response**:
 
 - Memory overview:
   `mcp__plugin_claude-mem_mcp-search__search(query="project overview goals architecture", project="<profile-name>", limit=5)`.
-  `project` is **mandatory** and is the launch directory's last
-  path segment (e.g. `embo`). Without it, `search` reads ALL
-  projects and leaks cross-repo context — never omit it, never
-  pass a full path. Skip in brief depth (profile
-  `fast`/`minimal`).
-- Session-scout Task: spawn the `embo:session-scout` agent with
-  the repo root and the resolved depth. It reads
-  `tasks/**/*-tasks.md` in ITS OWN context and returns a compact
-  digest (top active tasks by recency, open-marker counts, a
-  recommended next task); the task-file bulk never enters this
-  context. **If the scout returns an empty or unreadable digest,
-  report "no active tasks" and continue** — do NOT re-do the
-  scout's work by reading task files inline; that defeats the
-  delegation. In brief depth, the scout returns names + counts
-  only.
+  `project` is **mandatory** — the launch directory's last path segment
+  (e.g. `embo`); without it, `search` reads ALL projects and leaks
+  cross-repo context. Never omit it or pass a full path. Skip in brief
+  depth (profile `fast`/`minimal`).
+- Session-scout Task: spawn the `embo:session-scout` agent with the
+  repo root, the resolved depth, and the top-ranked task from
+  `embo-next rank` (its number and task-list path; none if the ranking
+  is empty or failed). It reads `tasks/**/*-tasks.md` in ITS OWN
+  context and returns a compact digest (active tasks, open-marker
+  counts, and the concrete next open subtask of the top-ranked task);
+  the task-file bulk never enters this context. **If the scout returns an empty or
+  unreadable digest, report "no active tasks" and continue** — do NOT
+  re-do the scout's work by reading task files inline; that defeats the
+  delegation. In brief depth, it returns names + counts only.
 
 Fetch full observations (`get_observations`) only for a detail an
 index row lacks; that is a follow-up call, not part of Batch B.
@@ -675,36 +525,113 @@ follow-up call, not part of Batch B:
 `search(query="recent work completed in progress", project="<profile-name>", limit=8, orderBy="created_at DESC")`.
 
 **Rename fallback (conditional).** If the memory overview returns
-exactly 0 rows, the project may have been renamed since capture.
-Retry ONCE using the repository name from `git remote get-url
-origin` (basename, `.git` suffix stripped) as the `project`, and
-note the rename in the summary. If `git remote get-url origin`
-exits non-zero or prints nothing (no remote, no `origin`), skip
-the retry and report the overview as empty. Never fall back to an
-unscoped search; never guess a prior name.
+exactly 0 rows, retry ONCE using the repository name from `git remote
+get-url origin` (basename, `.git` suffix stripped) as the `project`,
+and note the rename in the summary. If that command exits non-zero or
+prints nothing, skip the retry and report the overview as empty. Never
+fall back to an unscoped search; never guess a prior name.
+
+### Record the session phase
+
+A standalone step — NOT part of Batch A. Issue this call on its own (it
+may share the turn with the Batch A/B calls, but it is a separate
+`tool_use`, not inside the parallel batch):
+
+```
+embo-session-state start ${CLAUDE_SESSION_ID} <sha> <branch> <root>
+```
+
+This records the session's phase as `started` for the statusline and
+the fast path (the ONLY writer that sets `started`; the SessionStart
+hook wrote the `new` baseline).
+
+**Substitute `<sha>`, `<branch>`, `<root>` as LITERAL text before
+emitting the call — never `$(git ...)`, backticks, or any other shell
+substitution** (triggers an approval prompt on every session start, and
+violates AVOID-APPROVAL). You already have all three this turn: `<sha>`
+is the short HEAD hash from the first line of `git log --oneline -10`;
+`<branch>` is the current branch (shown in this session's git
+context); `<root>` is the repo root path, home-relative (`~/…`) — paste
+all three literally, as four fully-expanded arguments with the session
+id first, e.g.
+`embo-session-state start ${CLAUDE_SESSION_ID} abc123de feat/foo ~/code/embo`.
+If the root contains a space, quote the part after the tilde, e.g.
+`~/'my code'/embo` — a tilde inside quotes is not expanded. Keep the session id — dropping it makes the sha look like the id. The
+literal `${CLAUDE_SESSION_ID}` token is substituted by Claude Code
+before the call; the wrapper rejects an empty/unsubstituted id or any
+call without exactly four arguments, with a non-zero exit. If a value
+is genuinely unavailable, pass `""` rather than reaching for `$(...)`.
+
+**Verify the write landed (do not trust exit 0).** The write is
+load-bearing — the statusline stage indicator and the fast path both
+depend on it, and it has silently failed to persist before (a
+classifier refusal, the wrapper not on PATH). The Summary step below
+reads `embo-session-state phase ${CLAUDE_SESSION_ID}` anyway; use that
+to confirm: phase `started` → proceed; phase still `new` → the write
+did not persist, so re-issue the SAME `start` call ONCE, in its own
+response. If still `new` after the retry, do not loop — note it in the
+Summary's System status row (e.g. "session-state: start write did not
+persist") and continue. A missing `started` never blocks the session.
 
 ### Summary
 
-After Batch A and Batch B return, synthesize the session summary
-below. Output one Markdown document with these sections in this
-order. Every section is populated ONLY from the source in its row
-— never invent a section, never invent data for a slot whose
-source returned nothing (label it explicitly, e.g. "empty").
-Headings are plain text; a status indicator (a check or warning
-mark) is permitted only in the System status row.
+**The scout runs in the background and its result arrives as a
+`<teammate-message>` notification in a LATER turn — not in the same
+turn as Batch B.** Do NOT emit any summary until that notification
+arrives. The correct sequence is:
+
+1. **This turn (Batch A + Batch B):** run the six Batch A calls and
+   the two Batch B calls in parallel, then issue the standalone
+   session-phase write (below). Emit nothing — no partial summary, no
+   "waiting for scout" message, no placeholder text; the turn ends
+   after the tool calls.
+2. **Next turn (scout notification arrives):** THIS is when you emit
+   the full summary and the `AskUserQuestion` — not before, and not
+   again in any later turn.
+
+Output one Markdown document with these sections in this order. Every
+section is populated ONLY from the source in its row — never invent
+data for a slot whose source returned nothing (label it "empty").
+Headings are plain text; a status indicator is permitted only in the
+System status row.
 
 | Section | Content (one line) | Source |
 |---|---|---|
 | Project overview | short description of the project | Batch A (README) + Batch B (memory overview) |
 | Repository stats | files indexed, languages, last indexed | Batch A (`rlm_repl status`) |
-| Active tasks | top open tasks with markers, recommended next | Batch B (session-scout digest) |
+| Active tasks | top ranked tasks with source and reason; open-marker counts | Batch A (`embo-next rank`) + Batch B (scout digest) |
 | Recent activity | latest commits and any uncommitted-change stats | Batch A (the two git commands) |
-| Recommended next task | one task + one-line rationale | Batch B digest + this session's user prompt, if any |
-| System status | RLM state, memory state, git branch, read depth | Batch A (profile/RLM/git) + Batch B (memory) |
+| Recommended next task | the top-ranked task, its next open subtask, and why it beats the second | Batch A (`embo-next rank`) + scout digest |
+| System status | RLM state, memory state, git branch, read depth, privacy line, any `note:` lines from the ranking | Batch A (profile/RLM/git/ranking, `embo-privacy report`) + Batch B (memory) |
+
+When the privacy line shows `hooks:` anything other than `installed`
+and a policy is present, say so in bold in the System status row:
+pushes from the user's own terminal are not checked until
+`/embo:init` installs the hooks. Never skip this silently.
 
 Close the summary with the next-action choice via `AskUserQuestion`
-(per RULE:CLEAR-OPTIONS): the recommended task, plus at minimum
-"review critically / wrap up / tell me what to do".
+(per RULE:CLEAR-OPTIONS), in this order:
+
+1. The top-ranked task, labelled "(Recommended)". Its description
+   gives the source and reason from the ranking line and why it ranks
+   above the second.
+2. The second-ranked task, its description giving its source and
+   reason.
+3. "Review critically".
+4. "Tell me what to do".
+
+Do not offer wrap up here: the session has just started and done no
+work, so there is nothing to wrap up. Wrap up belongs in the
+repeat-start menu (Fast path) and in menus after work is done.
+
+When the user picks a ranked task, record it before starting work:
+`embo-next choose --session ${CLAUDE_SESSION_ID} <task> <source> "<reason>"`,
+with the values from its ranking line.
+With fewer than two ranked tasks, offer the ones there are.
+
+(The session's `started` phase — set by the standalone **Record the
+session phase** step above — is what the Fast path keys on for a repeat
+run. No in-context completion marker is emitted.)
 
 ## Closing guidance
 
@@ -712,9 +639,8 @@ Close the summary with the next-action choice via `AskUserQuestion`
   suggest `/embo:init`; claude-mem overview empty → report empty and
   continue; no tasks found → suggest `/embo:prd`.
 - This command only provides context. **DO NOT** implement anything
-  yet — wait for the user's next-action choice. When the user then
-  asks for implementation, apply the Docs-First Principle below
-  before touching any code file.
+  yet — wait for the user's next-action choice, then apply the
+  Docs-First Principle below before touching any code file.
 
 ## Context7
 
@@ -734,7 +660,7 @@ When the user asks to implement something after the session starts:
   allow with a note that this is exploratory, not documented impl
 - **Minor changes** (typos, config tweaks) → proceed without doc update
 
-**Enforcement is semantic, not mechanical.** Before editing any code
-file, assess: is this edit justified by an active task, ongoing
-research, or user approval? If not, warn and suggest documenting first.
+**Enforcement is semantic, not mechanical**: before editing any code
+file, assess whether it's justified by an active task, ongoing
+research, or user approval; if not, warn and suggest documenting first.
 
