@@ -150,7 +150,7 @@ the shell library alone.
     two cannot drift [verify: auto-test]
     (plugin/lib/doctree-amend-fixtures.json: 10 cases, 3 valid / 7
     rejected, covering each D7 reject reason; a fixture-integrity test
-    guards them now, the two validators consume them in Stories 5.5/8.)
+    guards them, and both validators run against them.)
 
 - [X] 3.0 **User Story:** As the orchestration, I want one phase-runner
   agent that both execution paths spawn, so that phase behavior is
@@ -282,9 +282,7 @@ the shell library alone.
     `workflows` field only replaces the default scan. Script is at
     plugin/workflows/doctree.js — the default — so no plugin.json change.
     The workflow is namespaced by plugin name and invoked as `embo:doctree`
-    (from meta.name + plugin embo); the entry command names it that way.
-    Open: whether the Workflow tool's name param takes `embo:doctree` or
-    bare `doctree` is confirmed at the 5.8 live run.)
+    (from meta.name + plugin embo); the entry command names it that way.)
   - [X] 5.8 Run the workflow end to end on a throwaway feature and
     confirm all three documents appear with their expected section
     headings [verify: manual-run-claude]
@@ -299,9 +297,9 @@ the shell library alone.
     `docPath()` computes `<date>-<slug>-<suffix>.md`, so a resumed run
     does not recognise its own documents and re-runs every phase.)
 
-- [ ] 6.0 **User Story:** As an embo user, I want every phase reviewed
+- [X] 6.0 **User Story:** As an embo user, I want every phase reviewed
   by two passes and by checks that need no judgement, so that no phase
-  is graded only by a context sharing its author's biases [5/0]
+  is graded only by a context sharing its author's biases [5/3]
   - [X] 6.1 Define the findings schema: phase, target section,
     severity, status (open/resolved), with "significant" as a severity
     threshold [verify: code-only]
@@ -330,11 +328,27 @@ the shell library alone.
     (all six in doctree-lib.sh as pure functions: fr_has_criterion,
     fr_in_verification_table, citations_resolve, amend_grounded,
     no_open_infeasible, decisions_taken. Set-comparison gates take
-    caller-extracted ID lists so the logic stays pure.)
+    caller-extracted ID lists so the logic stays pure. Defined and
+    tested only: no run executes them — only doctree-lib.test.sh calls
+    them. Executing them is 6.7.)
   - [X] 6.5 Verify a reviewer is never the authoring agent, by
     definition identity [verify: auto-test]
     (test asserts the author is doctree-phase and the reviewer is
     examine-advisor — distinct shipped definitions, different names.)
+  - [ ] 6.6 Add the claim-evidence gate (every `[verified C-n]` PRD claim
+    has an evidence row) and point the citation gate at the tech-design
+    and evidence file, not the PRD. Shares `embo-doccheck` with the
+    planning-document-quality task list, story 4 — build it there once
+    [verify: auto-test]
+  - [ ] 6.7 Execute the gates in a run: a gate-runner agent (Bash only,
+    `embo-doccheck *`) for the document gates on the workflow path; the
+    lead runs `embo-doccheck` on the fallback path; mirror the run-data
+    gates (no open infeasible, decisions taken) in `doctree.js` with a
+    parity test, as the AMEND validator is (tech-design D13, "How the
+    gates are executed") [verify: auto-test]
+  - [ ] 6.8 Run a doc-tree run on a seeded-bad document: each failing gate
+    appears as a high finding, and the log shows each `embo-doccheck`
+    command and exit code [verify: manual-run-claude]
 
 - [ ] 7.0 **User Story:** As an embo user, I want the run to show me its
   configuration and refuse to start when it would stall, so that an
@@ -396,9 +410,7 @@ the shell library alone.
     [verify: auto-test]
     (jq-based: required fields present+non-empty, target/severity/status
     enums; rc 0 valid, 1 rejected, 2 usage/parse error. Mirrors the rules
-    the inlined JS validator will share via the fixtures. NOTE: Stories
-    8.3-8.11 — run-state, amend/revert/replay paths — stay blocked on the
-    Story 5 workflow script and Story 7's resolved args.)
+    of the inlined JS validator via the shared fixtures.)
   - [X] 8.3 Implement the run-state artifact: round number, per-phase
     status, open findings, and `prior_state` per amendment
     [verify: auto-test]
@@ -523,12 +535,11 @@ the shell library alone.
     the resume-phase test now creates files with the qualified name.
     142 lib + 70 workflow tests pass.)
 
-- [ ] 10.0 **User Story:** As a prospective embo user, I want the new
+- [X] 10.0 **User Story:** As a prospective embo user, I want the new
   command documented, so that I can discover it and know what it costs
   [6/0]
   - [X] 10.1 Add the command to the README command table
     [verify: code-only]
-    (Planning row for /embo:doctree.)
   - [X] 10.2 Write a README section naming the profile fields and the
     exact permission rules a run needs, verbatim [verify: code-only]
     ("Build the doc tree with agents" section: the doctree: field table
@@ -537,7 +548,7 @@ the shell library alone.
     review passes, and replay rounds are the dominant multiplier
     [verify: code-only]
     (Cost paragraph in the same section.)
-  - [~] 10.4 Measure one real run's token cost and record the figure
+  - [X] 10.4 Measure one real run's token cost and record the figure
     rather than asserting a published multiple
     [verify: manual-run-claude]
     (MEASURED, on a real feature with a substantial seed: 572,024
@@ -546,8 +557,7 @@ the shell library alone.
     one replay. The second figure corrects an assumption worth keeping:
     a cheaper authoring model saved only 12% while running an extra
     agent, so the dominant cost is the six review passes and their tool
-    use, not authoring. README still to be updated with the measured
-    figure — that is what keeps this `[~]`.)
+    use, not authoring. README updated with the measured figure.)
   - [X] 10.5 Update CLAUDE.md's file-structure section and the command
     count [verify: code-only]
     (Count 20→21; added doctree.md, doctree-phase.md, workflows/,
@@ -607,13 +617,64 @@ the shell library alone.
     collapsed, truncated to 40 chars. The original arg becomes
     feature_description. Both shown in pre-flight report. Arguments section
     updated to say either form is accepted.)
-  - [ ] 11.5 Run `/embo:doctree <slug>` from a repository other than embo
+  - [~] 11.5 Run `/embo:doctree <slug>` from a repository other than embo
     and confirm the PRD phase loads `embo:prd` and writes its document
     under `task_dir` [verify: manual-run-user]
+    (Partial evidence from a run on 061-lightning-fast-delivery in a
+    non-embo repo, on the 0.3.1 install (its plugin/ files match HEAD):
+    the dispatch brief carried `phase_skill: embo:prd` with real
+    task_dir/feature_slug values, not `undefined`, and the PRD stage
+    completed (86.1k tokens, 35 tool calls). Not yet shown: that the agent
+    invoked the Skill tool, and that the PRD file exists under task_dir.
+    Also check: `seed_doc` is the same path as the PRD output, so the
+    phase may overwrite its own seed. And if that file existed before the
+    run, resume should have skipped the PRD phase (it restarts from the
+    first MISSING document) — the phase ran anyway, so either resume did
+    not recognise the file or the lead created it during setup. Likely
+    fix: the entry command refuses a `seed_doc` equal to any phase output
+    path. Open question for the user: did the file exist before the run,
+    and does it now hold the generated PRD or the original text?)
+
+## Session findings (release 0.3.1 and after)
+
+Recorded here because they bear on this task's remaining work and had no
+other doc home.
+
+- **Verification lesson — an empty `git branch --contains` is not proof
+  of absence.** While sizing the release, the submodule fix on
+  `fix/016-submodule-discovery` was asserted unmerged because
+  `git branch --contains` listed only its own branch. The change IS in
+  `main`, applied as a different commit (`f4d1fb7`), with identical lines.
+  Containment answers "is this SHA an ancestor", never "is this content
+  present". Check content before asserting a change is missing.
+- **`feat/062-worktree-isolation` is a stale snapshot, not pending work.**
+  It diffs against `main` at 1618 deletions / 40 insertions: it predates
+  0.3.0 and lacks `branch-task-check.sh`, `branch-task-lib.sh` and the 066
+  docs. Its feature already shipped in 0.3.0, and `main` has since moved
+  two commits past it. It is a deletion candidate — merging it would
+  revert shipped work. Its only forward delta was 12 lines in its own task
+  file. A long-lived branch must be diffed for merge DIRECTION before being
+  treated as a release candidate.
+- **Inherited test failure, not a regression.**
+  `plugin/claude-mem/code-embo-build.test.sh` fails one assertion
+  ("installed transform rewrote guidance to 7 options (v13.40.0)"),
+  pinned to the installed claude-mem version. No commit on this branch
+  touches those files. Everything else is green: 771/772 shell assertions
+  plus 70 workflow assertions.
+- **An installed SHA behind `HEAD` is not by itself a stale install.**
+  The install record pinned `c0ef368` (release 0.3.1) while `HEAD` was
+  two commits ahead, but `git diff c0ef368 HEAD -- plugin/` was empty:
+  only docs had changed, so the installed plugin files were current.
+  Judge staleness by whether `plugin/` differs from the pinned SHA, not by
+  the SHA alone.
+- **The doc-tree code reached `main` through PR #74.** After it merged,
+  `feat/teammates` differed from `origin/main` only in `CLAUDE.md`,
+  `README.md` and this task file; what remains of this task is live
+  verification, not code.
 
 ## Summary
 
-10 user stories, 74 subtasks. Story 1.0 was the blocking gate (resolved;
+11 user stories, 83 subtasks. Story 1.0 was the blocking gate (resolved;
 one clean default-mode permission-stall probe remains open, confounded by
 the session's permission mode). Story 8.9/8.10 decided back-pressure's
 fate: all three grounding conditions are mechanically met and auto-tested,
@@ -646,12 +707,16 @@ silence. Both fixed; 55 JS and 142 shell assertions pass.
 test and still be disconnected from the thing that feeds it. Three gate
 checks passed on a path that no reviewer finding could ever reach.
 
-**Open defect, tracked as 9.8.** Agents write
-`<date>-<nnn>-<slug>-<suffix>.md`; `docPath()` computes
-`<date>-<slug>-<suffix>.md`. A resumed run does not recognise its own
-documents and re-runs every phase, which also makes 9.2's resume logic
-untestable against reality. Returned document paths also mix relative
-and absolute forms.
+**Fixed in 9.8:** agents wrote `<date>-<nnn>-<slug>-<suffix>.md` while
+`docPath()` computed `<date>-<slug>-<suffix>.md`, so a resumed run did not
+recognise its own documents. The slug is now derived from the task
+directory name on both the JS and shell paths.
 
-**Still unproven:** the multi-amendment replay (unit-tested only), and
-9.3/9.6 (resume-after-interrupt and fallback parity).
+**The same lesson, again (6.4):** the six deterministic gates pass their
+unit tests, but no run executes them. 6.6–6.8 add the claim-evidence gate
+and connect the gates to the run.
+
+**Still unproven (all need a live run):** 1.3 and 4.5 (need a session in
+the default permission mode), 5.2, 7.5–7.8 and 8.8 (one full run), 8.6
+(several amendments in one replay), 9.3 (resume after interrupt), 9.6
+(fallback parity), and 11.5 (the possible seed-overwrite above).

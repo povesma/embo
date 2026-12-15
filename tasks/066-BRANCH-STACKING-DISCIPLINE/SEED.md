@@ -59,6 +59,15 @@ get flagged early**, not at release time.
    branch may be stacked and the release scope may be wider than
    intended.
 
+Second instance (0.4.0): new work was rebased and merged onto the
+unreleased `release/0.4.0` instead of finishing that release first, and
+an integration branch then absorbed everything (see task 060). Proposed
+by the root-cause review, not yet approved: a refuse-once check in
+`plugin/hooks/main-branch-guard.sh` (which already parses git commands)
+when new work is based on, or merges in, a `release/*` branch that is
+not yet on `origin/<integration base>`; plain feature-on-feature
+stacking only warns.
+
 ## Constraints (shape the design)
 
 - The check must not fire on a *legitimate* stack (a feature that

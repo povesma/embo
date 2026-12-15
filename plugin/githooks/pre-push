@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# embo privacy check, pre-push. Installed by /embo:init with a copy of
+# the checker library next to it. Takes the remote and the exact commit
+# ranges from what git hands the hook. Fails closed: a finding or an
+# internal error refuses the push. A missing policy never blocks.
+
+here="$(cd "$(dirname "$0")" && pwd)"
+remote="$1"
+url="$2"
+input="$(cat)"
+
+if [ -x "$here/pre-push.before-embo" ]; then
+  printf '%s\n' "$input" | "$here/pre-push.before-embo" "$@" || exit $?
+fi
+
+lib="$here/embo-privacy-policy-lib.sh"
+if [ ! -f "$lib" ] || ! . "$lib"; then
+  echo "embo privacy check: the checker library is missing from the hooks folder; push refused. Reinstall the hooks with /embo:init." >&2
+  exit 1
+fi
+
+is_zero() {
+  case "$1" in
+    *[!0]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+args=(--remote "$remote" --url "$url")
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -n "$local_ref" ] || continue
+  # A delete sends no content; the remote itself is still checked.
+  is_zero "$local_sha" && continue
+  # A tag on a tree or blob has no commits to scan.
+  commit="$(git rev-parse --verify -q "$local_sha^{commit}")" || continue
+  if is_zero "$remote_sha" || ! git cat-file -e "$remote_sha^{commit}" 2> /dev/null; then
+    # New ref, or the remote has commits this clone lacks: scan what no
+    # remote-tracking ref already has, never the whole history.
+    args[${#args[@]}]="--new"
+    args[${#args[@]}]="$commit"
+  else
+    args[${#args[@]}]="--range"
+    args[${#args[@]}]="$remote_sha..$commit"
+  fi
+done <<EOF
+$input
+EOF
+
+ppl_check_push "${args[@]}" >&2
+case $? in
+  0) exit 0 ;;
+  1) echo "embo privacy check: push refused (findings above)." >&2 ;;
+  *) echo "embo privacy check: the check failed internally; push refused." >&2 ;;
+esac
+exit 1

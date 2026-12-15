@@ -19,12 +19,18 @@ Task 047 found a simpler mechanism (per-rule conclusion checklists +
 `behavioral-reminder.sh` verbatim injection) that:
 1. Requires no regex pattern authoring per rule
 2. Has no "unknown signal shape" failure mode
-3. Proved reliable in real sessions via Stop-hook measurement
-4. Needs zero hook changes to add a new rule
+3. Needs zero hook changes to add a new rule
 
 The regex harness adds complexity (signal shapes, the flap guard, halt
 markers, a clearing command) that is only justified if the simpler
-approach fails. It did not fail.
+approach fails. The cut was made on that judgment, not on a measured
+result: the checklists' reliability on real failures is not proven.
+047's research found 7 violations whose reply contained a
+`Decide-check:` line; in 6 of them the line said `ask` and a choice in
+prose followed anyway. Its rule bench shows
+the checklists help on easy cases (CLEAR-OPTIONS) but are unproven on
+the field failure (continuing an approved plan). Neither mechanism was
+measured against the other.
 
 ## Status of the code
 

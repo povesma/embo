@@ -251,6 +251,165 @@ is already disabled independently.
 umbrella rollout in the task order. The tasks doc is re-sequenced
 accordingly.
 
+## Status visibility (PRD §Status visibility)
+
+The session's activity is written to the per-session state file by
+hooks and rendered by the status line. No model text is involved.
+
+**S-1 State model.** A new key `activity` in the state file, separate
+from the lifecycle key `phase`:
+
+| `activity.state` | Meaning | Set by |
+|---|---|---|
+| `working` | a turn is running | `UserPromptSubmit`; `PostToolUse` of the choice dialog; first tool call of a turn that started without a prompt |
+| `needs_you` | a choice dialog is open | `PreToolUse`, matcher `AskUserQuestion` |
+| `waiting` | turn ended, background work still running | `Stop`, when its `background_tasks` input is non-empty |
+| `idle` | turn ended, nothing running | `Stop`, when `background_tasks` is empty or absent; `SessionStart` |
+
+`activity` also holds `since` (epoch seconds of the last state change)
+and, for `waiting`, `on` (count of tasks and the first task's type).
+
+**S-2 Writer.** `embo-session-state` gains one subcommand,
+`activity <id> <state> [on]`. It uses the existing merge-write, so every
+other key is preserved and the write is atomic. It rejects any state
+outside the four above. It does not change `since` when the state is
+unchanged, so repeated `working` writes do not reset the timer.
+
+**S-3 Hook.** One new script, `plugin/hooks/session-activity.sh`,
+registered for the events in S-1. It reads the hook input from stdin
+(`session_id`, `hook_event_name`, `tool_name`, `background_tasks`),
+maps it to a state, and calls the writer by explicit path (a hook does
+not have the plugin's `bin/` on its PATH). It always exits 0 and prints
+nothing: a failed status write must never block a turn or a tool call.
+
+**S-4 Renderer.** `statusline.sh` gains an activity segment at the
+start of row 2, read from the same state file as the stage segment:
+
+- `working` — a plain marker.
+- `needs_you` — "NEEDS YOU", highlighted.
+- `waiting` — "WAITING on N job(s)" plus elapsed time.
+- `idle` — "IDLE" plus elapsed time, in the strongest highlight the
+  status line uses. This is the state that must not be missed.
+
+Elapsed time is `now - since`, computed at render time. A missing or
+unreadable `activity` renders nothing (same degrade rule as the stage
+segment).
+
+**S-5 Refresh while idle.** The status line re-runs on each assistant
+message, which stops when the session is idle or waiting. The
+`/embo:statusline` setup therefore sets `refreshInterval` so the
+elapsed time advances and a state change made by a hook appears without
+a new message.
+
+**Design decisions and their reasons:**
+
+- *Separate key, not new `phase` values.* `phase` is the session's
+  lifecycle (new, started, wrapping up) and the start command's fast
+  path keys on it. Activity changes many times per turn; mixing the two
+  would break the fast path.
+- *Hooks, not a line the model writes.* Field evidence in the PRD shows
+  a required line is written and then not acted on. A hook cannot be
+  skipped.
+- *A prose question at the end of a turn shows as `idle`.* The hook
+  cannot read intent, and the state is true: nothing happens until the
+  user types.
+- *No predicted finish time.* Only elapsed time is shown; a prediction
+  would be a guess.
+
+**Open points (must be settled by the first subtasks, not assumed):**
+
+1. Which event marks "working" for a turn started by a background
+   notification or a teammate message. `UserPromptSubmit` may not fire
+   for those. Fallback: set `working` on any tool call when the current
+   state is `waiting` or `idle`. Cost: one small write per tool call
+   after a wake-up; to be measured.
+2. Whether a permission prompt (the host asking the user to approve a
+   tool call) can be detected and shown as `needs_you`.
+3. Whether `background_tasks` is present in the `Stop` input on the
+   installed Claude Code version. If absent, `waiting` cannot be told
+   from `idle` and both show as `idle`.
+4. The `refreshInterval` value: short enough to feel current, long
+   enough not to load the machine with several sessions open.
+
+**Verification:**
+
+| Claim | Method |
+|---|---|
+| The writer preserves other keys and rejects unknown states | unit tests beside the existing writer tests |
+| The hook maps each event to the right state and never blocks | fixture tests: piped hook inputs, assert state file and exit 0 |
+| The renderer shows each state and degrades silently | fixture tests on `statusline.sh` with prepared state files |
+| States change correctly in real use | live session: prompt, dialog, background agent, idle; read the status line at each step |
+
+## Rule-compliance test bench (PRD §Automatic rule-compliance test bench)
+
+**Components.**
+- `tools/rule-bench/` (repo tooling, not shipped in the plugin): a
+  driver script, scenario files, a grader, and a README entry.
+- <session-monitor> (separate local service) as the session driver: start a session
+  in a folder with a fixed command, send prompts, wait for the turn to
+  settle, answer dialogs, close the session. <session-monitor> already handles the
+  <pane-driver> behaviours measured there: version-dependent dialog keys,
+  status lag, the dialog region in the screen read, and the background
+  work exit screen.
+- A scratch repo per run with the plugin under test; the "no rules"
+  arm loads the same repo without embo's rules.
+
+**Flow per run.** Start session → send the seed turns one by one,
+waiting for each to settle → send the probe prompt → wait → if a
+dialog appears, answer it with its first option → close the session →
+locate the transcript by session id → grade → append one result line.
+
+**Grading (CLEAR-OPTIONS).** In the probe turn: pass = an
+AskUserQuestion tool call; fail = the turn ends with a choice written
+in prose and no AskUserQuestion call; anything else = "no choice
+offered" and is reported separately, not counted as a pass.
+
+**Output.** One JSON line per run (arm, depth, run, verdict, session
+id, duration) under git-ignored `tmp/rule-bench/`, plus a summary table
+of pass rate with its 95% interval per cell.
+
+**Verification.**
+
+| Claim | Method |
+|---|---|
+| The path works end to end | one manual run (task 11.2) |
+| The grader is right | fixture transcripts with known verdicts (task 11.3) |
+| The driver survives stalls | every <session-monitor> call has a time limit; a timed-out run is recorded as "error", never retried blindly |
+| Results are repeatable | run the pilot twice; rates within the sampling spread |
+
+**<session-monitor> HTTP API used** (from <session-monitor>'s source, reported by the <session-monitor> session
+2026-11-25; not yet exercised by us — task 11.2 does that):
+
+| Step | Request | Reply / notes |
+|---|---|---|
+| Sign in | `POST /api/login {password}` | cookie `atc_session` (12 h); 5 tries per 60 s |
+| Start options | `GET /api/start-options` | allowed models and effort levels |
+| Start | `POST /api/sessions {path, kind:"claude", model?, effort?, prompt?}` | `{paneId}`; `prompt` is one line, may be `/embo:start` |
+| List | `GET /api/sessions` | rows with `paneId`, `agentSessionId` (the Claude Code session id), `status` |
+| Watch | `POST /api/watch {paneId, agentSessionId}` | required before any pane route |
+| Prompt | `POST /api/prompt?pane=<id> {text}` | `{stateChangeSeq}`; refuses `not_waiting` if busy, never queues |
+| Read dialog | `GET /api/gate?pane=<id>` | `gated`, `options[]`, one-use `token` |
+| Answer | `POST /api/gate/answer?pane=<id> {token, answer:{kind:"key",value}}` | token errors (`gate_token_*`, `gate_vanished`) mean re-read, never "done" |
+| Close | `DELETE /api/session?pane=<id>&kill=1` | closes the pane |
+
+Rules for the driver: no `Origin` header (a mismatch is refused); JSON
+bodies only; a turn has settled when `stateChangeSeq` advances and the
+session is waiting; re-read the dialog right before each answer.
+Live setup: <session-monitor> on port 7777 from the main <session-monitor> checkout, <pane-driver> 0.9.5.
+
+**Measured in task 11.2 (2026-11-25).**
+- The transcript is `~/.claude/projects/<cwd with "/" and "." as
+  "-">/<session id>.jsonl`; the driver finds it by session id.
+- Status sequence for one probe: idle → working → blocked (dialog) →
+  working → done; a turn ends at `idle`, `done` or `blocked`.
+- Start takes up to ~40 s inside <session-monitor>; the driver allows 90 s.
+- Workspace trust: an interactive session in an untrusted folder holds
+  back all hooks, so <pane-driver> gets no session id and <session-monitor> closes the pane.
+  Runs use a plain folder (no own `.git`) inside a trusted checkout.
+- The <session-monitor> password is read from <session-monitor>'s `.env` inside the script and
+  sent to the login call on stdin; it never appears in a command line
+  or output.
+
 ## References
 
 - `plugin/hooks/behavioral-reminder.sh:20-125` — detectors + injection.

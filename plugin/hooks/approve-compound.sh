@@ -120,7 +120,7 @@ normalize_subcommand() {
   esac
   # Strip leading env-var assignments (WORD=val ...).
   while printf '%s' "$s" | grep -qE '^[A-Za-z_][A-Za-z0-9_]*='; do
-    s="$(printf '%s' "$s" | sed -E 's/^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+//')"
+    s="$(printf '%s' "$s" | sed -E 's/^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*([[:space:]]+|$)//')"
   done
   # Strip a single leading process wrapper (and its args for timeout).
   case "$s" in
@@ -178,6 +178,15 @@ load_rules() {
   done
 }
 
+# --- is_own_readonly <raw command> -> yes | no ---
+# In auto mode, rewriting one call voids the review of any unapproved
+# call beside it, so /embo:start's read-only commands are approved here.
+# Matches the raw command whole: a redirect or env prefix must not pass.
+is_own_readonly() {
+  local re='^(embo-privacy report|embo-next rank( --session [A-Za-z0-9-]+)?( [0-9]+)*)$'
+  [[ "$1" =~ $re ]] && echo "yes" || echo "no"
+}
+
 # --- decide <command> <project_dir> -> allow | deny | fallthrough ---
 decide() {
   local cmd="$1" proj="$2"
@@ -199,6 +208,7 @@ decide() {
       [ -z "$rule" ] && continue
       [ "$(matches_rule "$norm" "$rule")" = "yes" ] && { echo "deny"; return; }
     done <<< "$deny"
+    [ "$(is_own_readonly "$cmd")" = "yes" ] && continue
     # Must match an allow rule.
     matched="no"
     while IFS= read -r rule; do
@@ -209,6 +219,200 @@ decide() {
   done <<< "$subs"
 
   echo "allow"
+}
+
+# --- shape guard (task 027 FR-8) ---
+# Shapes that stop for the user's approval are refused back to the model
+# with a rewrite hint: the avoid-approval prose rule did not hold.
+
+guard_msg() { # <shape> <how>
+  printf 'embo shape guard: %s would stop for the user'"'"'s approval. Rewrite it: %s. If this shape is truly required, ask the user to run it with "! <command>".' "$1" "$2"
+}
+
+# --- read_block_on <project_dir> -> yes | no ---
+read_block_on() {
+  local proj="$1" f
+  for f in "$HOME/.claude/settings.json" "$HOME/.claude/settings.local.json" \
+           "$proj/.claude/settings.json" "$proj/.claude/settings.local.json"; do
+    [ -f "$f" ] || continue
+    jq -e '.permissions.blockReadsOutsideWorkingDirectories == true' "$f" >/dev/null 2>&1 \
+      && { echo "yes"; return; }
+  done
+  echo "no"
+}
+
+# --- mask_cmd <command> <all|dq> -> command with quoted/escaped regions
+# replaced by 'X', same length per escape pair, so only shell-significant
+# characters survive at their original substring positions.
+# mode=all: blank content inside BOTH single and double quotes (process
+# substitution `<(` `>(` and heredoc `<<` never apply inside any quote).
+# mode=dq: blank content inside single quotes only; real `$`/backtick
+# characters inside double quotes survive (they do expand there) — but an
+# ESCAPED character, in bare text or inside double quotes, is always
+# neutralized (backslash makes it literal), so `\$(` never matches.
+mask_cmd() {
+  local s="$1" mode="$2" i=0 len c out="" st=bare
+  len=${#s}
+  while [ "$i" -lt "$len" ]; do
+    c="${s:i:1}"
+    case "$st" in
+      bare)
+        case "$c" in
+          '\') out+="XX"; i=$((i + 1)) ;;
+          "'") st=sq; out+="X" ;;
+          '"') [ "$mode" = all ] && st=dqb || st=dqk; out+="X" ;;
+          *) out+="$c" ;;
+        esac ;;
+      sq)
+        case "$c" in
+          "'") st=bare; out+="X" ;;
+          *) out+="X" ;;
+        esac ;;
+      dqb) # double-quoted, blanked (mode=all)
+        case "$c" in
+          '"') st=bare; out+="X" ;;
+          '\') out+="XX"; i=$((i + 1)) ;;
+          *) out+="X" ;;
+        esac ;;
+      dqk) # double-quoted, kept (mode=dq): real chars survive
+        case "$c" in
+          '"') st=bare; out+="X" ;;
+          '\') out+="XX"; i=$((i + 1)) ;;
+          *) out+="$c" ;;
+        esac ;;
+    esac
+    i=$((i + 1))
+  done
+  printf '%s' "$out"
+}
+
+# --- cmd_words <command> -> two lines per token: "<was_quoted>" then
+# "<token>" ---
+# A quote-aware word splitter: whitespace outside any quote ends a token;
+# a backslash escapes the next character (bare context) or one of
+# `"` `\` `$` `` ` `` (double-quote context, else the backslash is
+# literal); single/double quote characters are removed from the token.
+# was_quoted is 1 if any part of the token was single- or double-quoted
+# (callers should not treat such a token as a filesystem path — a quoted
+# fragment is content, not a shell-interpreted word). Two lines per token
+# (not one line with a control-byte field separator) because `IFS=$'\x01'`
+# does not reliably split fields under bash 3.2 (macOS's shipped bash).
+cmd_words() {
+  local s="$1" i=0 len c tok="" quoted=0 started=0 st=bare nc
+  len=${#s}
+  while [ "$i" -lt "$len" ]; do
+    c="${s:i:1}"
+    case "$st" in
+      bare)
+        case "$c" in
+          [[:space:]])
+            [ "$started" = 1 ] && printf '%s\n%s\n' "$quoted" "$tok"
+            tok=""; started=0; quoted=0 ;;
+          '\') nc="${s:i+1:1}"; tok+="$nc"; started=1; i=$((i + 1)) ;;
+          "'") st=sq; started=1 ;;
+          '"') st=dq; started=1 ;;
+          *) tok+="$c"; started=1 ;;
+        esac ;;
+      sq)
+        case "$c" in
+          "'") st=bare; quoted=1 ;;
+          *) tok+="$c" ;;
+        esac ;;
+      dq)
+        case "$c" in
+          '"') st=bare; quoted=1 ;;
+          '\')
+            nc="${s:i+1:1}"
+            case "$nc" in
+              '"'|'\'|'$'|'`') tok+="$nc"; i=$((i + 1)) ;;
+              *) tok+="$c" ;;
+            esac ;;
+          *) tok+="$c" ;;
+        esac ;;
+    esac
+    i=$((i + 1))
+  done
+  [ "$started" = 1 ] && printf '%s\n%s\n' "$quoted" "$tok"
+}
+
+# --- shape_reason <command> <project_dir> -> "<parse|read-block> <message>" or nothing ---
+split_unquoted() {
+  # Like split_subcommands, but a ; | & or newline inside quotes or after
+  # a backslash is text, not a separator. mask_cmd keeps the length, so
+  # its positions index the original command.
+  local s="$1" masked i=0 len c out=""
+  masked="$(mask_cmd "$s" all)"
+  len=${#s}
+  while [ "$i" -lt "$len" ]; do
+    c="${masked:i:1}"
+    case "$c" in
+      ';'|'|'|'&'|$'\n') out+=$'\n' ;;
+      *) out+="${s:i:1}" ;;
+    esac
+    i=$((i + 1))
+  done
+  printf '%s' "$out" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | grep -v '^$'
+}
+
+shape_reason() {
+  local cmd="$1" sub first name subs stripped
+  local masked
+
+  masked="$(mask_cmd "$cmd" all)"
+  case "$masked" in
+    *'<('*|*'>('*|*'<<'*)
+      echo "parse $(guard_msg "command substitution, process substitution or a heredoc" \
+        "run the inner command as its own call and paste its output as literal text, or write the input to a file under tmp/ and pass the path")"
+      return ;;
+  esac
+  masked="$(mask_cmd "$cmd" dq)"
+  case "$masked" in
+    *'$('*|*'`'*)
+      echo "parse $(guard_msg "command substitution, process substitution or a heredoc" \
+        "run the inner command as its own call and paste its output as literal text, or write the input to a file under tmp/ and pass the path")"
+      return ;;
+  esac
+
+  stripped="$(strip_redirects "$cmd")"
+  subs="$(split_unquoted "$stripped")"
+  while IFS= read -r sub; do
+    case "$sub" in
+      'bash -c'*|'sh -c'*|'zsh -c'*|eval|'eval '*)
+        echo "parse $(guard_msg "a nested shell (bash -c / sh -c / eval)" \
+          "run the inner command directly as its own call; to test a shell function, use or extend the project's test suite")"
+        return ;;
+      'while '*|'until '*|'for '*|'select '*)
+        echo "parse $(guard_msg "a shell loop (while / until / for / select)" \
+          "run one plain check per call, with a time limit on any network call, and repeat the call if needed; for a longer wait, use a repo script that prints its progress")"
+        return ;;
+    esac
+    first="${sub%% *}"
+    case "$first" in
+      *=*)
+        name="${first%%=*}"
+        case "$name" in
+          ''|[0-9]*|*[!A-Za-z0-9_]*) ;;
+          *) echo "read-block $(guard_msg "an environment-variable prefix ($name=...)" \
+               "drop the prefix; if the program needs the setting, use a flag, or a test suite that sets it internally")"
+             return ;;
+        esac ;;
+    esac
+  done <<< "$subs"
+
+  # Redirects were stripped, so a /dev/null left here is a command argument.
+  local qtok qflag
+  while IFS= read -r qflag && IFS= read -r qtok; do
+    [ "$qtok" = /dev/null ] || continue
+    echo "read-block $(guard_msg "/dev/null as a command argument" \
+      "drop the output option and let the output print (the capture wrapper keeps it), or write it to a file under tmp/")"
+    return
+  done < <(cmd_words "$stripped")
+
+  # No path check: a path outside the project is not refused. Claude
+  # Code's own permission flow decides it — the command runs when an
+  # allow rule covers it, otherwise the user answers its dialog. A
+  # refusal here could not be approved by anyone, and it misjudged
+  # worktrees, /add-dir folders and paths inside remote containers.
 }
 
 # --- 028 capture wrapper integration ---
@@ -433,7 +637,22 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
 
   STRIPPED="$(strip_redundant_tail "$CMD")"
   DECISION="$(decide "$STRIPPED" "$PROJ")"
+  if [ "$DECISION" != "deny" ] && [ "${EMBO_SHAPE_GUARD_DISABLED:-}" != "1" ]; then
+    SHAPE="$(shape_reason "$STRIPPED" "$PROJ")"
+    if [ -n "$SHAPE" ]; then
+      # Read block on: Claude Code asks even after an allow, so refuse on
+      # both paths. Off: only an unparseable shape on the fallthrough path.
+      if [ "$(read_block_on "$PROJ")" = "yes" ] \
+         || { [ "${SHAPE%% *}" = "parse" ] && [ "$DECISION" = "fallthrough" ]; }; then
+        DECISION="shape"; REASON="${SHAPE#* }"
+      fi
+    fi
+  fi
+
   case "$DECISION" in
+    shape)
+      jq -n --arg r "$REASON" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+      ;;
     allow)
       # Order: tail already stripped; now pick the execution shape for
       # the survivor: filter decomposition, whole-command wrap, or
@@ -452,5 +671,6 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
       : # fall through: no output, normal prompt
       ;;
   esac
+
   exit 0
 fi

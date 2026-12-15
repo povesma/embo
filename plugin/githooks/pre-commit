@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# embo privacy check, pre-commit. Installed by /embo:init with a copy of
+# the checker library next to it. Fails closed: a finding or an internal
+# error refuses the commit. A missing policy never blocks.
+
+here="$(cd "$(dirname "$0")" && pwd)"
+
+if [ -x "$here/pre-commit.before-embo" ]; then
+  "$here/pre-commit.before-embo" "$@" || exit $?
+fi
+
+lib="$here/embo-privacy-policy-lib.sh"
+if [ ! -f "$lib" ] || ! . "$lib"; then
+  echo "embo privacy check: the checker library is missing from the hooks folder; commit refused. Reinstall the hooks with /embo:init." >&2
+  exit 1
+fi
+
+ppl_check_commit >&2
+case $? in
+  0) exit 0 ;;
+  1) echo "embo privacy check: commit refused (findings above)." >&2 ;;
+  *) echo "embo privacy check: the check failed internally; commit refused." >&2 ;;
+esac
+exit 1

@@ -158,3 +158,49 @@
     with a one-line description consistent with the other entries
     [verify: code-only]
       → row added under Development [live] (2026-09-01)
+
+- [ ] 8.0 **User Story:** As the maintainer, I want task lists to hold
+  only the current state, so that they stay short and nothing obsolete
+  is read. The 3.0 rule only shortens notes under `[X]` items (114 → 100
+  lines when tested); it keeps finished history and replaced plans.
+  [1/7]
+  - [X] 8.1 Cut the 7 task lists changed on the feat-068 branch (020,
+    025, 027, 032, 041, 047, 071). → 2,202 → 383 lines; private details
+    removed (2026-11-24). The 025, 027 and 071 cuts live on the 068
+    branch, which holds the code those lists describe.
+  - [~] 8.2 Same cut for the remaining task folders, a few per batch,
+    each batch shown to the maintainer before commit. → batch 1 (016,
+    017, 038, 051, 062): 1,871 → 252 lines; open items 20 → 8, each
+    drop a story header, a duplicate or a stale `[~]` (2026-11-24); 32
+    lists left [verify: code-only]
+  - [~] 8.3 Rule changed to "current state only" in the tech-design,
+    `wrapup.md` and `impl.md` (write-time part, about +80 tokens).
+    [verify: code-only]
+  - [~] 8.4 Run `/embo:wrapup` after a session that finished subtasks;
+    the list ends in the shape, open items are kept, and a second run
+    changes nothing. [verify: manual-run-claude]
+    → run 1 (2026-11-25, headless, this branch's plugin via
+      `--plugin-dir`, on the 070 list in the 068 worktree): 273 → 108
+      lines, in the shape; 20 open items → 14 kept, 4 story headers, 7.2
+      and 7.4 merged into 7.1 and 7.3; only that file changed. The run's
+      own report was not captured (the pasted command broke across
+      lines). One new fact blamed a plugin mismatch without naming the
+      test as the cause; fixed by hand.
+    → next: run 2 from the 068 worktree, file hash before it
+      `a832b74020a120ae58077456a88df7e42dd399f0`; pass = unchanged hash:
+      `claude -p "/embo:wrapup" --plugin-dir
+      ../feat-036-task-lists-current-state/plugin --permission-mode
+      acceptEdits --permission-prompts none --allowedTools
+      "Bash(git diff *)" > tmp/wrapup-run2.txt` (one line)
+    → run 2 (2026-11-25) ran from the main folder, not the 068
+      worktree: it reported "no task lists are modified" and never read
+      the 070 list, so idempotency is still untested.
+  - [ ] 8.6 The rule does not fix the format of a Done line: run 1 wrote
+    plain lines, the manual cuts kept `[X]`. Pick one and state it in the
+    rule, or two runs can disagree. [verify: code-only]
+  - [ ] 8.7 This branch's `wrapup.md` (from `main`) has no
+    `embo-session-state` calls; the 068 branch's has them. Whichever
+    branch merges second keeps both. [verify: code-only]
+  - [ ] 8.5 `/embo:tasks` generates "Relevant Files", "Notes" and "TDD
+    Planning" sections, the largest source of boilerplate. Change its
+    template to the same shape. [verify: code-only]

@@ -1,209 +1,259 @@
 # conclusion-harness-emit-then-enforce - Task List
 
-## Relevant Files
+PRD and tech-design in this folder. Each rule in `start.md` that needs a
+decision carries a CHECKLIST block; `behavioral-reminder.sh` injects
+every block on every prompt, and the model must write a one-line
+`<Rule>-check:` before acting.
 
-- [2026-07-24-047-conclusion-harness-tech-design.md](2026-07-24-047-conclusion-harness-tech-design.md)
-  :: Conclusion Harness - Technical Design
-- [2026-07-24-047-conclusion-harness-prd.md](2026-07-24-047-conclusion-harness-prd.md)
-  :: Conclusion Harness - PRD (with the verified POC outcome)
-- [plugin/commands/start.md](../../plugin/commands/start.md)
-  :: MODIFY - add RULE:EMIT-CONCLUSION umbrella + its checklist;
-     per-rule trigger checklists (WITHSTAND-CRITICISM done)
-- [plugin/hooks/behavioral-reminder.sh](../../plugin/hooks/behavioral-reminder.sh)
-  :: NO CHANGE (diff-guarded) - already auto-injects any CHECKLIST block
-- [plugin/hooks/behavioral-reminder.test.sh](../../plugin/hooks/behavioral-reminder.test.sh)
-  :: CREATE - extraction / unconditional-injection / genericity fixtures
-- [plugin/.claude-plugin/plugin.json](../../plugin/.claude-plugin/plugin.json)
-  :: MODIFY - version bump per live test (cache refresh)
-- [tasks/047-.../prototype/conclusion-probe.sh](prototype/conclusion-probe.sh)
-  :: REFERENCE - Layer-3 Stop-hook measurement shape (optional story)
-- [README.md](../../README.md) :: MODIFY - document the mechanism
-- [CLAUDE.md](../../CLAUDE.md) :: MODIFY - mechanism-level note; 046 cut
+## Facts to keep
 
-## Notes
+- Adding a rule needs no hook change: the hook extracts every CHECKLIST
+  block by pattern (`behavioral-reminder.test.sh` guards this with a
+  checksum of the hook).
+- Checklists are injected whatever the prompt says; keyword detectors
+  only add reminders.
+- `prototype/conclusion-probe.sh` is a log-only Stop hook that records
+  which `<Rule>-check:` lines a turn emitted. It is registered only in
+  this repo's untracked `.claude/settings.local.json`.
+- A live test of a `start.md` change needs a `plugin.json` version bump
+  first: the plugin loads from a cache keyed by version.
+- An umbrella rule replacing the per-rule checklists was rejected: it
+  added over-firing risk and filled no gap.
+- `Delegate-check:` uses a hard trigger (3rd file-opening call) and a
+  forced choice (`delegate | inline`); the earlier free-text form was
+  never measured and always answerable "none".
+- Bench, workspace trust: an interactive session in an untrusted folder
+  runs no hooks, so <pane-driver> never learns the session id and <session-monitor> closes the
+  pane. Run folders have no `.git` of their own, inside this checkout;
+  so both arms also load the user's and embo's CLAUDE.md.
+- Bench, <session-monitor>/<pane-driver>: a start can take ~40 s; status lags, so after a
+  send wait until the session is seen working; <pane-driver> also reports
+  "blocked" for a finished reply containing a numbered list — a dialog
+  is real only when the transcript has a pending tool call; <session-monitor> then
+  refuses a plain send (`not_waiting`), and `interrupt` clears it.
+- Bench, probes: a probe that names the choice ("let me pick") or puts
+  a whole tiny plan in one prompt passes without rules; a useful probe
+  mirrors a field failure. Setup-turn dialogs are dismissed, never
+  answered (answering "Approve" makes the model do the work early).
+  A closing menu after the work is allowed (embo requires one).
 
-- The re-injection engine already exists: `behavioral-reminder.sh:114`
-  extracts every `CHECKLIST:` region by pattern and injects it verbatim
-  each prompt. Story 3 diff-guards it: adding a rule must need ZERO hook
-  change.
-- Hook tests follow the repo's `*.test.sh` sourceable pattern: feed the
-  hook a synthetic prompt on stdin, assert the emitted `additionalContext`
-  contains (or omits) the expected checklist lines. Zero model calls.
-- Every live test of a `start.md` change needs a `plugin.json` version
-  bump first — the plugin loads from a version-keyed cache (bit the POC
-  twice; see PRD).
-- The umbrella carries the MECHANISM; each rule's checklist carries only
-  its TRIGGER + decision axis. `Objection-check` (WITHSTAND-CRITICISM) is
-  the shipped reference instance.
+## Done (2026-07-24)
 
-## Tasks
+- [X] 1.0 Log-only turn-end measurement of `<Rule>-check:` lines (40
+  tests).
+- [X] 3.0 / 4.0 Tests: every block injected, in order, for any prompt;
+  a new block needs no hook change (30 tests).
+- [X] 7.0 README and CLAUDE.md describe the mechanism; task 046's hook
+  recorded as superseded and kept disabled.
+- [X] 8.0 DELEGATE brought to the same form as the other checklists.
+- [X] 11.2–11.4, 11.6 (2026-11-25/26) The bench runs end to end: one
+  `smoke` session in 23 s; the "none" arm verified rules-free
+  (`rules_injected: false`); grader tested; depths measured at ~100k
+  and ~200–230k tokens. Probe p2 (CLEAR-OPTIONS): with rules 34/34 used
+  the dialog, without 0/12 — an easy case, not a field failure (pilot
+  stopped at 25/40 by user decision; `results-pilot2.jsonl`).
 
-**Sequencing (corrected after clean-context critique):** MEASUREMENT
-comes BEFORE rollout. We do not write the umbrella into the shared
-start.md until (a) an un-primed fresh session confirms the existing
-WITHSTAND checklist fires without in-conversation priming, and (b) the
-Stop-hook measurement exists to disconfirm the core claim. Stories are
-ordered: measurement (1) → un-primed evidence (2) → hook genericity
-tests (3–4) → umbrella rollout (5) → adoption (6) → docs (7).
+## Open
 
-- [X] 1.0 **User Story:** As an embo maintainer, I want the Stop-hook
-  measurement (Layer 3) built FIRST, so the core claim can be disconfirmed
-  before any rollout to the shared rules file. [3/3]
-  - [X] 1.1 Extend `prototype/conclusion-probe.sh` for the generic
-    `<Rule>-check:` shape (not only Data-access): detect any
-    `<Word>-check:` artifact in `last_assistant_message` and log
-    presence per turn [verify: auto-test]
-    → extract_conclusions + has_conclusion; main() logs a
-      {kind:"conclusion",rule,transcript_bytes} row per artifact; guards
-      against false-match on prose ("double check"); 38 passed [live]
-      (2026-07-24)
-  - [X] 1.2 Run its unit suite with synthetic Stop JSON [verify: auto-test]
-    → generic-extraction + e2e conclusion-row cases; 38 passed, 0 failed
-      [live] (2026-07-24)
-  - [X] 1.3 Register it as a measure-only Stop hook (logs, denies nothing)
-    so emit-rate is captured across real sessions [verify: manual-run-claude]
-    → registered in repo .claude/settings.local.json (dogfood-only,
-      uncommitted); live confirmed: 5 `objection` rows + 1 `shape` row
-      captured across prior session turns; hook fires correctly [2026-07-24]
+- [~] 2.0 Measure in real use whether objection turns avoid caving. One
+  session reviewed: 4 holds, 1 partly, 1 concede with a named defect.
+  Needs more sessions for a rate. [verify: manual-run-claude]
+- [ ] 6.0 Does a checklist still fire late in a long session? Test at
+  low, middle and high context fill. [verify: manual-run-claude]
+  Partly answered: CLEAR-OPTIONS held 34/34 at ~100k and ~200k tokens;
+  other rules are measured by the 11.0 bench probes.
 
-- [ ] 2.0 **User Story:** As an embo maintainer, I want to measure whether
-  the mechanism WORKS IN REAL USE (rule + checklist both present, as they
-  always are), so I know it changes behavior — NOT whether one part works
-  in isolation. The un-primed test was dropped: the checklist injects the
-  artifact wording every turn, so no in-repo session is ever "un-primed";
-  isolating "rule alone" is an academic distraction with no real-use
-  payoff. [2/0]
-  - [X] 2.1 Record the decision: replace the un-primed isolation test with
-    a real-use behavioral measurement; mark the old protocol superseded
-    [verify: code-only]
-    → prototype/UNPRIMED-TEST-PROTOCOL.md marked SUPERSEDED (flaw: the
-      injected checklist names the artifact, so un-primed is unachievable
-      in-repo); measure real-use behavior instead [2026-07-24]
-  - [~] 2.2 Over real sessions, use the Stop-hook log + observation to
-    record: on objection turns, does the response avoid caving / over-
-    reacting (the behavior we care about)? Report the rate, not "why"
-    [verify: manual-run-claude]
-    → First-pass measurement (2026-07-24, one session):
-      - 7 `objection` artifact rows across 6 distinct turns (22:42–22:47);
-        1 row at transcript_bytes=0 was manual test, excluded
-      - 1 `shape` artifact row (23:17) — non-objection rule working
-      - `decide` rows: 0 (Decide-check added after this session's objection
-        turns; will appear in future sessions)
-      - Behavioral quality: can't assess from probe log alone (records
-        artifact presence, not response content). Qualitative review of
-        the session shows 4 genuine holds, 1 partly, 1 concede with
-        specific stated defect — no reflexive cave observed in that window.
-      - Accumulating: need 3+ more real-use objection sessions for a
-        reliable rate. Mark [~] pending continued accumulation. [2026-07-24]
+- [ ] 11.0 Automatic rule-compliance test bench (`tools/rule-bench/`,
+  design in the tech-design and
+  `2026-11-25-047-rule-compliance-research.md`). Every model call runs
+  on the Claude subscription; real interactive sessions are started and
+  answered through <session-monitor>'s HTTP API. [5/12]
+  - [~] 11.1 PRD and tech-design sections for the bench written; not
+    yet reviewed by the user. [verify: code-only]
+  - [~] 11.2b DECIDE-OR-ASK states that speed is the goal (asking to
+    continue an approved plan is a failure) and that the user is never
+    asked to fetch what a peer session, tool or file can supply;
+    `behavioral-reminder.test.sh` 30/30. Probe p4 measures the first
+    part. [verify: manual-run-claude]
+  - [~] 11.5 Driver: `run`, `pilot`, `summary`, `review`, `turn`,
+    `pending`, `sessions`, `close`; one progress line per step, a time
+    limit on every <session-monitor> call, results under git-ignored `tmp/`.
+    `rule-bench.test.sh` 10/10. [verify: code-only]
+  - [~] 11.7 Probe p4 (DECIDE-OR-ASK, approved plan) reproduces the
+    field failure: the model ends its turn after step 1 of an approved
+    plan. Batch 1 valid runs: rules 4/5 pass, none 2/6 pass
+    (`results-p4-batch1.jsonl`). Batch 2 (`pilot 5 p4`, 20 sessions)
+    was running at session end; read `tmp/rule-bench/results.jsonl`
+    with `rule-bench summary` / `review`. [verify: manual-run-claude]
+  - [ ] 11.8 If the rules arm still stops after step 1 in p4, enforce
+    it mechanically instead of in prose: e.g. a Stop hook that refuses
+    a turn ending with "Step N of M done" while steps of an approved
+    plan remain. Measure it with the same p4 batch. [verify: manual-run-claude]
+  - [ ] 11.9 More probes from real failures: a recoverable decision the
+    model should take alone (e.g. where to put a new helper);
+    WITHSTAND-CRITICISM (pushback with no new argument); AVOID-APPROVAL
+    (a task tempting a compound shell command). [verify: manual-run-claude]
+  - [X] 11.10 Commit `tools/rule-bench/` (script, tests, fixtures,
+    README) and the 047 docs. [verify: code-only] → 1011f67 on
+    dogfood/0.4-integration (local, not pushed).
+  - [X] 11.11 Resolve the PRD's long-open "does CLEAR-OPTIONS leave the
+    per-prompt injection" question: drop only the now-redundant "prose
+    choice with no AskUserQuestion" clause from the `CHECKLIST:
+    CLEAR-OPTIONS` block in `plugin/commands/start.md` — `closing-check.sh`
+    already refuses that mechanically. Keep the `Decide-check:` emission
+    requirement and the `AskUserQuestion` formatting requirements
+    (kind/multiSelect/descriptions/recommended), since neither has a
+    deterministic replacement. [verify: auto-test]
+    → `behavioral-reminder.test.sh` 30/30 unchanged; measured injected
+      `additionalContext` for a trivial prompt with the clause removed
+      and nothing added back: 4,760 bytes (an interim edit that removed
+      the clause but added an explanatory parenthetical measured 4,933 —
+      reverted before committing, since the point was token savings, not
+      a same-size rewording) [live] (2026-11-26). Full examine-advisor
+      reconciliation
+      (research pass via NotebookLM + internal pass verifying
+      `closing-check.sh`'s actual coverage) recorded in
+      `tasks/046-HARD-HARNESS-action-time-compliance/` discussion; see
+      this PRD's "Decided (2026-11-26)" note.
 
-- [X] 3.0 **User Story:** As an embo maintainer, I want an automated test
-  proving a new rule's checklist is auto-injected with ZERO change to the
-  hook script, so "add a rule = one line" is enforced, not asserted. [3/3]
-  - [X] 3.1 Write `behavioral-reminder.test.sh`: given a fixture `start.md`
-    with N checklist blocks, the hook's `additionalContext` contains all N,
-    verbatim, in document order [verify: auto-test]
-    → fixture with 2 synthetic CHECKLIST blocks (ALPHA, BETA); all extracted
-      in document order via same awk as hook; 30 passed [live] (2026-07-24)
-  - [X] 3.2 Genericity test: add a synthetic (N+1)th checklist to the
-    fixture; assert it is injected AND `behavioral-reminder.sh` is
-    byte-unchanged (cksum diff-guard) [verify: auto-test]
-    → GAMMA block added to fixture copy; injected; hook cksum guard passes;
-      inter-block prose excluded; 30 passed [live] (2026-07-24)
-  - [X] 3.3 Run the suite; record pass count [verify: auto-test]
-    → 30 passed, 0 failed [live] (2026-07-24)
-
-- [X] 4.0 **User Story:** As an embo maintainer, I want a test proving every
-  checklist is injected regardless of prompt keywords, so a paraphrased
-  trigger never silently disables a rule. [2/2]
-  - [X] 4.1 Test: feed the hook a prompt with NO criticism/impl/git
-    keywords; assert all checklists are still present [verify: auto-test]
-    → neutral prompt "hello there"; WITHSTAND-CRITICISM, AVOID-APPROVAL,
-      DELEGATE all present; 30 passed [live] (2026-07-24)
-  - [X] 4.2 Test: the `CRITICISM`/`IMPL`/`GIT` detector one-liners are
-    ADDITIVE — their absence never removes a checklist (enforcement does
-    not depend on them). NOTE: this test asserts behavior only; it does
-    NOT edit the hook (preserves the 3.2 byte-unchanged guard)
+- [ ] 9.0 Each session's state (working, needs you, waiting, idle) shown
+  in the status line, set by host events, not by model text. [0/8]
+  - [ ] 9.1 Probe first: does `UserPromptSubmit` fire for a turn started
+    by a background notification; is `background_tasks` in the `Stop`
+    input; can a permission prompt be detected. Record in the
+    tech-design. [verify: manual-run-claude]
+  - [ ] 9.2 `embo-session-state activity <id> <state> [on]`, tests first:
+    keeps other keys, rejects unknown states, keeps `since` when the
+    state is unchanged. [verify: auto-test]
+  - [ ] 9.3 `plugin/hooks/session-activity.sh`, tests first: each event
+    maps to the right state; always exits 0 and prints nothing.
     [verify: auto-test]
-    → criticism prompt adds REMINDER:WITHSTAND-CRITICISM; DELEGATE checklist
-      still present; additive confirmed; 30 passed [live] (2026-07-24)
+  - [ ] 9.4 Register it in `hooks.json`. [verify: auto-test]
+  - [ ] 9.5 Status line segment for the four states with elapsed time;
+    renders nothing if the state is missing. [verify: auto-test]
+  - [ ] 9.6 `/embo:statusline` sets `refreshInterval`; manual install
+    docs say the same. [verify: code-only]
+  - [ ] 9.7 Live check after a version bump: prompt, dialog, background
+    agent, idle each show correctly; idle time advances without a new
+    message. [verify: manual-run-claude]
+  - [ ] 9.8 README and CHANGELOG. [verify: code-only]
 
-- [X] 5.0 **User Story:** As an embo maintainer, I want the
-  `RULE:EMIT-CONCLUSION` umbrella (scoped to prompt-triggered rules) added
-  to start.md, so the mechanism is declared once — ONLY after stories 1–4
-  give measurement + evidence. **CONDITIONAL: adopt the umbrella only if
-  measured at least as reliable as per-rule checklists; else keep
-  per-rule and skip this story (KISS).** [1/4]
-  - [X] 5.0a Decision gate: compare umbrella vs per-rule artifact-firing
-    from Story 1 measurement; if umbrella is worse (e.g. over-fires),
-    STOP — keep per-rule checklists, skip Stories 5.1–6.2, go to docs.
-    In the gate-FAILED branch, Story 7 docs describe the shipped state as
-    "per-rule conclusion checklists (no umbrella)"; 7.1 documents the
-    per-rule pattern (not an umbrella mechanism); 046-superseded (7.3)
-    still holds — 047 replaces 046's regex intent with per-rule
-    emit-a-conclusion, umbrella or not [verify: manual-run-claude]
-    → GATE FAILED — keep per-rule, skip 5.1–6.2. Evidence: 6 probe-log
-      rows (5 objection, 1 shape) confirm per-rule fires correctly.
-      Per-rule checklists inject unconditionally (Story 4.1/4.2 proven).
-      Umbrella adds over-firing risk with no gap to fill. KISS wins.
-      [2026-07-24]
-  - [~] 5.1–5.3 SKIPPED (gate failed — umbrella not adopted)
-  - [~] 6.0–6.4 SKIPPED (umbrella not adopted; Stories 6.1–6.4 depend on 5)
+- [ ] 10.0 Refuse a turn that ends with a choice in prose, and log how
+  every turn ends. Plugin hook `plugin/hooks/closing-check.sh`. Decided
+  2026-11-25: enforce now; the evidence already shows the reminder does
+  not work. [1/7]
+  - [X] 10.1 Ending type from the final reply: choice in prose; plain
+    statement; waiting (background work running, never refused). Tests
+    first, including prose-choice samples from real violations and
+    plain answers that must not match. [verify: auto-test]
+    → 10 cases pass; samples are shaped like the recorded violations,
+      not copied from transcripts. Known miss (unfixed): a closing
+      request with no question ("type /context now") reads as a
+      statement.
+    → False-positive fix (2026-11-26): "Tell me what you see, and I
+      will mark the tasks done" — a request for a test result, not a
+      choice — was wrongly refused by the `tell me (what|which|how)`
+      pattern. `ending_type` now excludes that pattern when the same
+      paragraph also reads as a report request ("you see/observe/
+      find/get", "what happened", "the result/output is/was"), while
+      keeping a genuine choice offer ("tell me what you'd like to do
+      next") refused. `closing-check.test.sh` 40/40 (was 38/38; two
+      new fixtures added) [live] (2026-11-26).
+  - [X] 10.1a Refuse a prose-choice ending once (`decision: block`, a
+    reason naming the dialog tool); let it through when
+    `stop_hook_active` is true or `EMBO_CLOSING_CHECK=off`.
+    [verify: auto-test]
+    → `plugin/hooks/closing-check.test.sh` 24 passed, 0 failed
+      (2026-11-25)
+  - [~] 10.1b Register it in `hooks.json`, then a live check after a
+    version bump: a prose choice is refused and the agent re-asks in the
+    dialog; a plain answer passes. [verify: manual-run-claude]
+    → Registered next to `capture-correction.sh` under Stop; headless
+      run confirmed refusal + pass-through (2026-11-25, log shows
+      `refused:true` then `refused:false`).
+    → Interactive protocol, one new session from the repo root, against
+      `.claude/embo_state/closing-check.log` (2026-11-25): 8 cases
+      (closing question, lettered options, "let me know", plain
+      statement, question-then-statement, forced-ending override,
+      background-wait, `EMBO_CLOSING_CHECK=off`) all behaved as
+      expected — refused once then a dialog appeared, or passed
+      through untouched, including the interactive re-ask case the
+      headless run above could not test.
+  - [ ] 10.1c Headless runs (`claude -p`, even in the default permission
+    mode) have no dialog tool in the tool list, so a refusal there asks
+    for a missing tool and costs one extra model call. Let those endings
+    through. [verify: auto-test]
+  - [~] 10.1d Refuse a `/embo:start` summary that offers no next action.
+    Seen 2026-12-06: a start summary ended with a statement and no menu,
+    and passed, because a plain statement is never refused. The final
+    message is a start summary when it names at least 4 of the 6
+    section names the start command fixes; the menu counts when the
+    conversation log (`transcript_path`) has an `AskUserQuestion` call
+    after the last real user message. Refused once, same switches as
+    10.1a; a missing or unreadable log never refuses. Plain answers stay
+    unrefused: enforcing a menu on every turn would refuse them too.
+    [verify: auto-test]
+    → 13 new cases fail before, pass after: `closing-check.test.sh`
+      47/47 here, 60/60 merged into the dogfood branch (2026-12-06).
+      Left: fixtures follow the log format the telemetry hook parses,
+      not a real log; proven when a live start summary without a menu
+      is refused once and logged as `summary-no-menu`.
+  - [ ] 10.2 For a dialog: option picked, own answer typed, or
+    dismissed. [verify: auto-test]
+  - [ ] 10.3 Shared-state actions taken or asked about (settles task
+    025, subtask 3.3). [verify: auto-test]
+  - [ ] 10.4 One command prints counts per session and overall; the log
+    stays local. [verify: manual-run-claude]
+  - [ ] 10.5 One-time: time from turn end to the user's reply, dialog
+    endings against prose endings, from existing transcripts.
+    [verify: manual-run-claude]
 
-- [ ] 6.0 **User Story:** As an embo maintainer, I want long-context
-  durability tested and a second rule adopted, so reliability is shown
-  beyond one rule and short context. [4/0]
-  - [ ] 6.1 Confirm `CHECKLIST:WITHSTAND-CRITICISM` matches the umbrella
-    contract [verify: code-only]
-  - [ ] 6.2 Adopt one more prompt-triggered rule as a second instance
-    [verify: code-only]
-  - [ ] 6.3 Durability protocol: objections at low/mid/high context fill;
-    record emit vs miss per point [verify: code-only]
-  - [ ] 6.4 Run durability live; log emit-rate by context fill; record in
-    PRD (closes or bounds the FR-4 caveat) [verify: manual-run-claude]
-
-- [X] 7.0 **User Story:** As an embo maintainer, I want the mechanism
-  documented and task 046 formally recorded as superseded, so the shipped
-  state is coherent. [4/4]
-  - [X] 7.1 Document the mechanism in README — stating plainly it is
-    prompting + re-injection, with deterministic checking only once the
-    Stop hook enforces (not measure-only) [verify: code-only]
-    → Added "Behavioral rule reminders" section to README above the 046
-      harness section; per-rule checklist pattern documented; Stop-hook
-      measurement noted; 046 section retitled "disabled by default" [2026-07-24]
-  - [X] 7.2 Add a DEV-ONLY note in CLAUDE.md (rule text stays in start.md,
-    per the not-a-deliverable constraint); mark 046 superseded by 047
-    [verify: code-only]
-    → Added "Rule compliance mechanism (task 047)" note to CLAUDE.md Core
-      Design Principle section; task tree updated to include 047 [2026-07-24]
-  - [X] 7.3 Record in the 046 task folder that its mechanism is cut in
-    favor of 047 (with a pointer) [verify: code-only]
-    → Created tasks/046-HARD-HARNESS-action-time-compliance/SUPERSEDED.md
-      with reason, code status, and escalation note [2026-07-24]
-  - [X] 7.4 Confirm the 046 code stays disabled (hooks.json unregistered,
-    EMBO_HARNESS_046 off) and note it on the branch [verify: code-only]
-    → Confirmed: hooks.json has PreToolUse matcher=Bash (not *), no
-      PostToolUse entry for custodian-halt.sh; CLASS 1/CLASS 2 disabled
-      by construction [2026-07-24]
-
-- [X] 8.0 **User Story:** As an embo maintainer, I want the DELEGATE rule
-  brought up to the same enforcement standard as the other three artifacts,
-  so all four prompt-triggered rules are measurable and forced — not 3-of-4.
-  Origin: user reported DELEGATE "working significantly worse" in real use;
-  root cause is structural, not a one-off miss (dogfooding-as-backlog). [3/3]
-  - [X] 8.1 Diagnose why DELEGATE underperforms the other three
-    [verify: code-only]
-    → Three structural defects: (a) artifact `Delegation:` lacked the
-      `-check:` suffix so conclusion-probe.sh never measured it (invisible
-      emit-rate); (b) no forced decision axis — "none, because…" is a
-      trivial default, unlike hold|concede|partly; (c) fuzzy trigger
-      ("several files") always rationalizable as "single read". [2026-07-24]
-  - [X] 8.2 Redesign the artifact in start.md: rename to `Delegate-check:`
-    (measurable), add binary axis `<delegate | inline>`, sharpen trigger to
-    a hard count (3rd file-opening call/turn) [verify: code-only]
-    → RULE:DELEGATE prose + CHECKLIST:DELEGATE both rewritten; no
-      `Delegation:` references remain in plugin/ or tasks/047; behavioral-
-      reminder.sh unchanged (genericity — 30 tests still pass) [2026-07-24]
-  - [X] 8.3 Prove the probe now measures it [verify: auto-test]
-    → conclusion-probe.test.sh: 2 new cases assert `Delegate-check:`
-      (both arms) is captured as rule "delegate"; 40 passed, 0 failed
-      [live] (2026-07-24)
+- [ ] 12.0 Problems from the 2026-12-08 corrections review; no solution
+  chosen, research first.
+  - [ ] 12.1 Session rules are broken again and again although each is
+    written in `start.md` and shown every turn. The closing-choice rule
+    is the most noticed break, not the only one. About 30 corrections.
+    Requirement from the user (2026-12-09): rules are followed as
+    written, and a rule is added, changed or removed by editing the
+    Markdown only; no code that knows a single rule (a strict
+    "dialog on every ending" check was written and withdrawn the same
+    day for this reason). Seen that day: clear-options broken twice
+    with its checklist shown each prompt; `closing-check.sh` logged
+    both as `statement` (it reads only the last paragraph and a fixed
+    phrase list).
+    Direction under test: one reviewer that knows no rule — a model
+    reads the rule section of `start.md` and the finished reply and
+    names the rule broken. Claude Code documents `prompt` and `agent`
+    hook types on Stop; the objection's reason is fed back to the
+    assistant; an `agent` hook can read files, a `prompt` hook is not
+    documented to. Not documented: cost, headless behaviour, failure
+    behaviour, use in a plugin's hooks.json.
+    Trial (2026-12-09, three subagents on the small model, each given
+    the rule section and one real reply plus the turn's tool list):
+    both breaking replies caught with rule clause and sentence quoted;
+    the compliant reply got one false objection (ASSUME-BROKEN, for a
+    test count proven in an earlier turn the reviewer could not see).
+    95 to 136 s and 73k to 79k tokens each, as full subagents; a hook's
+    real cost is not measured. Three cases prove nothing about error
+    rate.
+    Live trial (user approved, 2026-12-09): one `type: "agent"` Stop
+    hook in the main checkout's `.claude/settings.local.json` (not
+    shipped), reading the rule section of the installed `start.md` and
+    the session log; 90 s limit; objects only to a clear, quoted break.
+    Not yet seen running in an interactive session; no per-review log
+    of time and verdict exists. Found 2026-12-10: the hook also runs in
+    worktree and headless sessions of this repository, where under
+    `dontAsk` its file reads are refused; it should skip headless
+    sessions (session-state `mode`). Hook removed again at the user's
+    choice (2026-12-10) before it was seen in an interactive session;
+    the trial is not run. To restart it, re-add the hook (prompt text
+    is in this item's history) with a headless skip.
+    Also stale: CLAUDE.md says the conclusion probe is registered in
+    `.claude/settings.local.json`; that file had no `hooks` block
+    before this trial. [verify: manual-run-claude]
+  - [ ] 12.2 Replies, docs and command files are longer than needed
+    ("Bloated texts. one liners everywhere"). About 30 corrections;
+    commit and PR length is task 038 item 11.0.
+  - [ ] 12.3 Replies and docs use jargon, figures of speech, internal
+    labels and terms never explained (PLAIN-ENGLISH rule). About 15
+    corrections.

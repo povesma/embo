@@ -111,6 +111,29 @@ responsive:
 - Required MCPs that fail → ❌ with fix suggestion
 - Optional MCPs that fail → ⚠️ warning only
 
+### Check 6 — Session-state file
+
+The SessionStart hook writes a per-session state file (phase `new`);
+`/embo:start` advances it to `started`. This check asks the writer about
+the file for the live session and flags its absence — a live session
+with no state file means the SessionStart writer never fired.
+
+```bash
+embo-session-state check ${CLAUDE_SESSION_ID}
+```
+
+The literal `${CLAUDE_SESSION_ID}` token is substituted by Claude Code
+before the Bash call. Do not read the state file by path (`cat`, Read):
+it lives outside the working directory, so that triggers a permission
+prompt.
+
+| Output | `state_result` |
+|---------|---------------|
+| `ok <phase>` | pass · notes: `"phase: {phase}"` |
+| `missing` | fail · notes: `"No session-state file for this session"` · fix: `"Check the SessionStart hook (hooks/session-identity.sh) is registered in hooks.json"` |
+| `corrupt` | fail · notes: `"session-state file is corrupt"` · fix: `"It is rebuilt on the next /embo:start"` |
+| non-zero exit | fail · notes: the error line · fix: `"Run /reload-plugins; the installed embo may predate the check subcommand"` |
+
 ### Render Summary
 
 ```
@@ -121,6 +144,7 @@ responsive:
 | RLM state         | ✅/❌  | {rlm_result.notes}   |
 | claude-mem plugin | ✅/❌  | {mem_result.notes}   |
 | PostToolUse hook  | ✅/❌  | {hook_result.notes}  |
+| Session-state     | ✅/❌  | {state_result.notes} |
 ```
 
 - **0 failures**: print `All systems operational. Ready for /embo:start`

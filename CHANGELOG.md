@@ -4,6 +4,35 @@ All notable changes to the embo plugin are documented here.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+### Added
+
+- Every "what next" menu ranks your open tasks and says why the first
+  one comes first; `/embo:wrapup` records what you picked.
+- `/embo:start headless` starts a session that no person is watching: it
+  prints a short status and asks nothing.
+- `/embo:wrapup` rewrites long task lists into their current state and
+  ends the session with a clear banner.
+- Commits and pushes are checked against a per-repository privacy policy
+  when you have written one. With no policy, embo says so in one line
+  and blocks nothing.
+
+### Changed
+
+- `/embo:start` loads far less into the session and runs its start-up
+  checks in one round under auto mode.
+
+### Fixed
+
+- The first `/embo:start` of a session no longer offers to wrap up.
+- Commands with quoted text, paths outside the project or `git -C` are
+  no longer refused by mistake.
+- A command that begins with only a variable assignment no longer
+  stalls the session.
+- The status line shows `ctx —` until Claude Code reports a token count.
+- `/embo:enable-corrections` works with current claude-mem.
+
 ## [0.4.0] - 2026-11-15
 
 ### Added

@@ -89,6 +89,30 @@ list, no weakened deny, no new dependency.
   fall through.
 - **FR-7** Register as PreToolUse matcher on `Bash`; installer copies to
   `~/.claude/hooks/`.
+- **FR-8 Shape guard.** A command shape that would reach the user's
+  approval prompt is refused (`deny` + a reason the model reads), so the
+  model rewrites it instead of interrupting the user. Refused shapes:
+  - always, when the hook would otherwise fall through: `$(...)`,
+    backticks, `<(...)`/`>(...)`, heredocs, a nested shell (`bash -c`,
+    `sh -c`, `zsh -c`, `eval`), and a shell loop (a subcommand starting
+    `while`, `until`, `for` or `select`); the loop reason points to one
+    plain check per call, or a repo script that prints its progress;
+  - additionally, when `permissions.blockReadsOutsideWorkingDirectories`
+    is on in any settings layer — on the allow path too, because Claude
+    Code's read-block check asks the user even after this hook allows: a
+    leading `NAME=value` prefix, a `/…` or `~…` path argument, or a
+    relative path with a `..` segment, that resolves outside the
+    project, and `/dev/null` as a command argument (for example
+    `curl -o /dev/null`). `/dev/null` as a redirect target
+    (`2>/dev/null`, `> /dev/null`) is not refused.
+  A plain command with none of these shapes that is not on the allowlist
+  still falls through to the user (it may be a new tool the user wants to
+  approve). The reason names the shape, how to rewrite it, and the way
+  out when the shape is truly needed: ask the user to run it with
+  `! <command>`. `EMBO_SHAPE_GUARD_DISABLED=1` turns the guard off.
+  Why: the avoid-approval rule, injected on every prompt, was still
+  broken several times in one session (2026-11-14), by the main agent and
+  by a subagent; a prose rule did not hold, so the hook enforces it.
 
 ### Non-Functional
 

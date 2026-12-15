@@ -344,8 +344,12 @@ not write it.
          different contexts
    - [ ] Deterministic gates pass, requiring no model judgement: every
          requirement maps to at least one acceptance criterion, every
-         cited `file:line` resolves, and every requirement appears in
+         `file:line` cited in the tech-design and in the PRD's evidence
+         file resolves, every `[verified]` claim ID in the PRD has an
+         entry in the evidence file, and every requirement appears in
          the tech-design's verification table
+   - [ ] Every gate above is executed by a doc-tree run, not only
+         defined and tested
    - [ ] Review findings carry a phase, a target section, a severity
          and a status (open / resolved)
    - [ ] Findings are recorded in the doc tree, not only in chat

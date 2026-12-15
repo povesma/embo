@@ -9,15 +9,21 @@ plugin users until this lands.
 
 The 5 test subagents (`test-backend`, `test-review`,
 `test-e2e-planner`, `test-e2e-generator`, `test-e2e-healer`) are
-documented in CLAUDE.md and exist in the maintainer's `~/.claude/agents/`,
-but are NOT in this repo. Task 032 ships the embo plugin without them
-(deferred by decision), so `/embo:impl`'s testing workflow does not work
-out-of-box for plugin users.
+documented in CLAUDE.md but are not on `main`. Task 032 ships the embo
+plugin without them (deferred by decision), so `/embo:impl`'s testing
+workflow does not work out-of-box for plugin users.
+
+They ARE in this repo's history: commit 627b015 added them as
+`.claude/agents/test-*.md`, and the branch `feature/005-fix-save-memory`
+(tip a981365, also on origin) holds the latest versions, with the
+removed save_memory calls. `feature/002-test-subagents` is fully inside
+it. Keep that branch until this task has copied the files.
 
 ## Scope (validate in PRD/tech-design)
 
-- Source the 5 `test-*.md` from `~/.claude/agents/` into the repo's
-  `agents/`.
+- Copy the 5 `test-*.md` from `feature/005-fix-save-memory` (a981365)
+  into `plugin/agents/`; compare with the maintainer's
+  `~/.claude/agents/` copies and take the newer text.
 - Preserve upstream/license attribution: per CLAUDE.md, the three e2e
   agents are forks of `microsoft/playwright` — keep their attribution
   intact.

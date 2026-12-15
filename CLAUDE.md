@@ -18,6 +18,16 @@ install is documented as a fallback). All shipped components live
 under `plugin/`; the manifests are `.claude-plugin/marketplace.json`
 (repo root) and `plugin/.claude-plugin/plugin.json`.
 
+## Core Idea — Accelerate
+
+embo exists to make development faster than the developer working
+alone. Every command, rule, hook and question is judged by that: if it
+costs the developer more time or attention than it saves, it is a
+defect. A question to the developer is the most expensive thing embo
+does; it is justified only when the work cannot go on without the
+answer. Enforcement (below) serves this purpose: a mechanism that adds
+friction to normal work needs a strong case.
+
 ## Core Design Principle — Enforce, Don't Ask
 
 A behavioral rule that exists only as prose the model is asked to
@@ -31,10 +41,12 @@ to comply.
 
 The task tree is this principle applied: docs-first *guard* (010),
 test-integrity (013), the behavioral-reminder and approval hooks
-(015/026/027/030), rule-salience with a `validate-askuser.sh` PreToolUse
-hook (039), mechanical correction capture (041), the deterministic
-`/embo:improve` flow (042), per-rule conclusion checklists with Stop-hook
-measurement (047). Each replaces a "please remember to…" with a mechanism.
+(015/026/027/030), the protected-branch guard (055), mechanical
+correction capture (041), the deterministic `/embo:improve` flow (042),
+per-rule conclusion checklists with Stop-hook measurement and the
+closing-choice Stop hook (047). Each replaces a "please remember to…"
+with a mechanism. Rule-salience (039) designed a `validate-askuser.sh`
+PreToolUse hook; it is not built.
 
 **Rule compliance mechanism (task 047):** `behavioral-reminder.sh`
 extracts every `<!-- CHECKLIST:<RULE> -->` block from `start.md` at
@@ -88,12 +100,13 @@ Two consequences, both load-bearing:
      claude-mem or RLM
 
 4. **Commands** (`plugin/commands/`)
-   - 21 commands: 19 flat (`/embo:<name>`) + `research/` subdir
+   - 22 commands: 20 flat (`/embo:<name>`) + `research/` subdir
      (`/embo:research:examine`, `/embo:research:verify`). The flat set
      includes `/embo:enable-corrections` and
      `/embo:disable-corrections` (opt-in correction capture, task 041),
-     and `/embo:doctree` (build a feature's doc tree with spawned agents,
-     task 068).
+     `/embo:doctree` (build a feature's doc tree with spawned agents,
+     task 068), and `/embo:privacy-scan` (manual leak search over
+     existing history, task 018).
    - Each integrates RLM + claude-mem via Bash and MCP tools
    - Commands invoke RLM as a bare `rlm_repl` (the `plugin/bin/`
      wrapper) — never inline `${CLAUDE_PLUGIN_ROOT}/...rlm_repl.py`,
@@ -187,6 +200,38 @@ GitHub, install from the local directory (README Step 1 tip:
 published source: `/plugin marketplace remove embo` then
 `/plugin marketplace add povesma/embo` + `/plugin install embo@embo`.
 
+**Current dogfood setup (2026-11-25).** The installed embo reads the
+`feat-068-start-ux-token-efficiency` worktree, which has the
+`dogfood/0.4-integration` branch checked out: 0.4.0 plus the start-up
+work, task-list shortening, the closing-choice check and the commit and
+push privacy checks (task 018), merged. Feature
+branches stay separate for pull requests; new work lands on its feature
+branch first, then is merged here. Switching the installed copy to a
+plain feature branch drops whatever that branch lacks (the two-row
+status line is not in 0.4.0).
+
+**Testing a branch's plugin from the terminal.** The same switch runs
+from the shell, so the agent can do it without the `/plugin` menu. From
+the repo root, with the branch checked out in a worktree:
+
+```bash
+claude plugin marketplace remove embo
+claude plugin marketplace add ./.claude/worktrees/<worktree-folder>
+claude plugin install embo@embo
+claude plugin list
+```
+
+`claude plugin list` must show embo "Read from" that worktree's
+`plugin/` folder; if it does not, the switch did not happen. A running
+session keeps the old copy, commands included, until `/reload-plugins`
+(verified: it reports "re-read from its folder" and the conversation
+stays) or a new session. Removing the marketplace also
+uninstalls embo and deletes its saved plugin data. Switch back the same
+way with the previous folder (check which one with
+`claude plugin marketplace list` before switching). For a one-off
+headless run, `claude -p ... --plugin-dir ./.claude/worktrees/<folder>/plugin`
+loads the branch's copy for that run only and changes nothing installed.
+
 ### Add Language Support
 Edit `rlm_repl.py` → `LANGUAGE_MAP` dict.
 
@@ -201,9 +246,20 @@ plugin/                          # THE PLUGIN ROOT (${CLAUDE_PLUGIN_ROOT})
 │   ├── embo-deliver             # one-shot stage+commit+push+(PR/merge);
 │   │                              # `release` mode adds tag+GitHub Release
 │   │                              # (tasks 038, 043)
+│   ├── embo-deliver-privacy.test.sh # privacy gates inside embo-deliver (task 018)
 │   ├── embo-corrections         # /embo:improve list-pending/write/mode (task 042)
+│   ├── embo-privacy             # privacy checker entry points: report,
+│   │                              # install-hooks, hook-state, check-commit,
+│   │                              # check-push, fix-gitignore, scan-history
+│   │                              # (task 018)
+│   ├── embo-next                # ranks open tasks for every "what next"
+│   │                              # menu; records picks for /embo:wrapup
+│   │                              # (task 072)
 │   └── embo-profile             # profile show/get/set/reset/list — pre-approved
 │                                  # profile access, no file-read gate (task 053)
+├── githooks/                    # pre-commit, pre-push templates installed by
+│                                  # /embo:init with a copy of the privacy lib;
+│                                  # fail closed (task 018)
 ├── agents/
 │   ├── rlm-subcall.md           # RLM chunk analysis subagent (Haiku)
 │   ├── session-scout.md         # /embo:start task-discovery digest
@@ -214,7 +270,8 @@ plugin/                          # THE PLUGIN ROOT (${CLAUDE_PLUGIN_ROOT})
 │   ├── doctree-phase.md         # /embo:doctree parameterized phase runner
 │   │                              # (PRD/tech-design/tasks; task 068)
 │   └── visual-qa-reviewer.md    # /embo:visual-impl judge (experimental)
-├── commands/                    # 21 commands; research/ → nested ns
+├── commands/                    # 22 commands; research/ → nested ns
+│   ├── privacy-scan.md          # manual leak search over existing history
 │   ├── doctree.md               # build a feature's doc tree with agents
 │   │                              # (entry command + fallback; task 068)
 │   ├── visual-impl.md           # design-to-code loop (experimental)
@@ -241,8 +298,14 @@ plugin/                          # THE PLUGIN ROOT (${CLAUDE_PLUGIN_ROOT})
 │   │                              # resolution, escalation, the six gates,
 │   │                              # AMEND validator, revert, resume (task 068)
 │   ├── doctree-lib.test.sh      # fixture tests for doctree-lib.sh
-│   └── doctree-amend-fixtures.json # parity fixtures shared by the shell
-│                                  # and JS AMEND validators (task 068)
+│   ├── doctree-amend-fixtures.json # parity fixtures shared by the shell
+│   │                              # and JS AMEND validators (task 068)
+│   ├── git-command-lib.sh       # git command reader: gcl_push_info,
+│   │                              # gcl_push_targets, mutations, writes
+│   └── privacy-policy-lib.sh    # privacy policy + commit/push/history
+│                                  # checks shared by the git hooks,
+│                                  # privacy-guard.sh and embo-deliver
+│                                  # (+ .test.sh; task 018)
 ├── profiles/                    # default.yaml (canonical fallback) +
 │                                  # quality/fast/minimal/research.yaml
 │                                  # (each carries a doctree: block)
@@ -256,6 +319,9 @@ plugin/                          # THE PLUGIN ROOT (${CLAUDE_PLUGIN_ROOT})
 │   │                              # does not match the task the
 │   │                              # uncommitted changes belong to
 │   ├── approve-compound.sh      # Auto-approve compound Bash + rewrite
+│   ├── privacy-guard.sh         # PreToolUse/Bash: privacy check of agent
+│   │                              # commits, pushes, gh publishing; refuses
+│   │                              # bypasses; fails open (task 018)
 │   ├── embo-capture.sh          # Output capture wrapper (helper, not
 │   │                              # a registered hook)
 │   └── fix-hooks.sh             # migration doctor (+ tests for each)

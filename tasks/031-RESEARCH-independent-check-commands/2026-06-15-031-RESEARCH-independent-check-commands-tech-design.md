@@ -95,9 +95,10 @@ resolves to a readable file, treat as document mode; else treat the arg
    direction serves, its constraints, what has been tried/ruled out and
    why the author is unsure. (The agent runs blind and cannot ask; this
    block is a hard input contract, not optional.)
-2. Main agent presents the digest + context block and gets user
-   go-ahead **before** any outbound call (subagents cannot prompt
-   mid-run).
+2. No go-ahead step: the command runs both passes without asking the
+   user to approve the digest, and offers no internal-only variant.
+   The digest is the privacy control: a value whose sensitivity is
+   unclear is masked in the digest instead of asked about.
 3. Spawn the **`examine-advisor` agent twice in background**, in one
    message (parallel) — same agent, two **passes**:
    - **pass=research:** uses NotebookLM MCP (declared in the agent's
@@ -145,10 +146,11 @@ assumption. Report only; manual invocation in v1.
 The **research pass**, inside the subagent: attempt the NotebookLM MCP
 query. On an auth/expired error or unreachable tool → the subagent
 reports `EXTERNAL-CHECK-SKIPPED: notebooklm auth` instead of failing.
-Main agent's reconciliation notes the external check was skipped and
-proceeds on the **internal pass** alone. Auth recovery (`nlm login`) is
-a **user action** the main agent surfaces — it cannot be done in a
-subagent. (The agent uses NotebookLM MCP only, never the `nlm` CLI.)
+On that signal the main agent stops: it reports which check was skipped
+and how to restore it, and gives no verdict. It never offers or falls
+back to an internal-only result. Auth recovery (`/mcp` reconnect or
+`nlm login`) is a **user action** the main agent surfaces — it cannot be
+done in a subagent. (The agent uses NotebookLM MCP only, never the `nlm` CLI.)
 
 ### `RESEARCH-VERIFY` rule (start.md + BASELINE)
 
@@ -168,7 +170,7 @@ string. Baseline-only (no keyword trigger) — like CLEAR-OPTIONS.
 | FR-2 verify: per-criterion verdict | `manual-run-claude` | integration | each criterion marked proven/unproven/contradicted with source |
 | FR-3 background + await both | `manual-run-claude` | integration | two background agents spawned, both awaited |
 | FR-4 privacy digest | `manual-run-claude` | unit | digest with planted secret + external host → masked before send |
-| FR-5 graceful degradation | `manual-run-claude` | integration | MCP-down → report from internal pass, gap flagged |
+| FR-5 degradation | `manual-run-claude` | integration | MCP-down → hard stop naming the skipped check and the fix; no internal-only verdict |
 | RESEARCH-VERIFY rule in BASELINE | `auto-test` | unit | hook output contains `RESEARCH-VERIFY` |
 | skill names resolve | `manual-run-user` | — | `dev:research:examine` / `:verify` appear in skill list |
 
@@ -196,8 +198,8 @@ string. Baseline-only (no keyword trigger) — like CLEAR-OPTIONS.
 
 ## Implementation Constraints
 
-- Subagents cannot prompt the user → digest approval happens in the
-  main agent before spawning.
+- Subagents cannot prompt the user → all privacy masking happens in the
+  main agent before spawning; there is no approval step.
 - NotebookLM auth is flaky/expiring → must detect and degrade, never
   hang.
 - `docs/` is a new top-level dir — `.gitignore` must not exclude it
@@ -220,8 +222,8 @@ string. Baseline-only (no keyword trigger) — like CLEAR-OPTIONS.
 Outbound-to-NotebookLM digest: hard-block secrets (passwords, tokens,
 keys) and user-identity (external IPs, public hostnames, local paths,
 account markers). Internal IPs / non-identifying technical detail
-allowed. Main agent runs the mask before showing the digest for
-approval; ambiguous values → ask the user.
+allowed. Main agent runs the mask before spawning; an ambiguous value is
+masked, not asked about. The mask is the only privacy gate.
 
 ## Rollback Plan
 

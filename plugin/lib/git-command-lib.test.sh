@@ -299,13 +299,13 @@ test_push_targets_refspec_dst() {
 test_push_targets_all() {
   local out
   out="$(gcl_push_targets "git push --all origin" "feat")"
-  assert_eq "push --all yields --all sentinel" "--all" "$out"
+  assert_eq "push --all yields --all itself" "--all" "$out"
 }
 
 test_push_targets_mirror() {
   local out
   out="$(gcl_push_targets "git push --mirror origin" "feat")"
-  assert_eq "push --mirror yields --mirror sentinel" "--mirror" "$out"
+  assert_eq "push --mirror yields --mirror itself" "--mirror" "$out"
 }
 
 test_push_targets_delete() {
@@ -330,6 +330,67 @@ test_push_targets_head_colon_main() {
   local out
   out="$(gcl_push_targets "git push origin HEAD:main" "feat")"
   assert_eq "HEAD:dst push: target is dst" "main" "$out"
+}
+
+# ---------------------------------------------------------------------------
+# gcl_push_info
+# ---------------------------------------------------------------------------
+
+test_push_info_remote_and_refs() {
+  local out
+  out="$(gcl_push_info "git push -u upstream feat:main HEAD" "feat")"
+  assert_eq "info: remote, then each ref as source:destination" \
+    "remote upstream
+ref feat:main
+ref HEAD:feat" "$out"
+}
+
+test_push_info_implicit_current() {
+  local out
+  out="$(gcl_push_info "git push" "feat")"
+  assert_eq "info: no remote, no refspec = current branch" "ref feat:feat" "$out"
+}
+
+test_push_info_tags_only() {
+  local out
+  out="$(gcl_push_info "git push origin --tags" "feat")"
+  assert_eq "info: a tags-only push is not empty" "remote origin
+flag tags" "$out"
+}
+
+test_push_info_flags() {
+  local out
+  out="$(gcl_push_info "git push --all origin" "feat")"
+  assert_eq "info: --all" "flag all
+remote origin" "$out"
+  out="$(gcl_push_info "git push --mirror origin" "feat")"
+  assert_eq "info: --mirror" "flag mirror
+remote origin" "$out"
+  out="$(gcl_push_info "git push origin --delete old" "feat")"
+  assert_eq "info: --delete" "remote origin
+flag delete
+ref old:old" "$out"
+}
+
+test_push_info_delete_refspec_has_empty_source() {
+  local out
+  out="$(gcl_push_info "git push origin :old" "feat")"
+  assert_eq "info: :dst keeps the empty source" "remote origin
+ref :old" "$out"
+}
+
+test_push_info_url_as_remote() {
+  local out
+  out="$(gcl_push_info "git push git@example.invalid:team/app.git main" "feat")"
+  assert_eq "info: a URL in the remote position" \
+    "remote git@example.invalid:team/app.git
+ref main:main" "$out"
+}
+
+test_push_info_not_a_push() {
+  local out
+  out="$(gcl_push_info "git commit -m x" "feat")"
+  assert_eq "info: nothing for a non-push" "" "$out"
 }
 
 # ---------------------------------------------------------------------------
@@ -497,6 +558,13 @@ run_all() {
   test_unparseable_bash_c_with_push
   test_unparseable_subshell_no_git_token
   test_unparseable_clean_command
+  test_push_info_remote_and_refs
+  test_push_info_implicit_current
+  test_push_info_tags_only
+  test_push_info_flags
+  test_push_info_delete_refspec_has_empty_source
+  test_push_info_url_as_remote
+  test_push_info_not_a_push
 }
 
 run_all

@@ -1,8 +1,88 @@
 # 061: Multi-line status line for more dynamic info — Seed
 
-**Status**: Not started (run /embo:prd to begin).
+**Status**: Partially done — the minimal 2-row *layout* and the <session-monitor>
+`.cc.json` consumer writer shipped 2026-11-07 (commit `1b513ae`, <session-monitor>
+live-verified); the richer focus-anchor design below is still not started
+(run /embo:prd to begin that part). One open cross-session promise: ping
+<session-monitor> when this reaches the installed version (see Remaining scope).
 **Origin**: raised 2026-09-03 — one status line row is not enough to fit
 the dynamic information wanted.
+
+## Done 2026-11-07 — minimal 2-row layout (the "display" half)
+
+The single-row overflow (long path + long branch pushed metrics
+off-screen, worsened by task 070's new `embo:` stage segment) was fixed
+by splitting `plugin/statusline.sh` into two rows:
+
+- **Row 1 (identity):** `<path> | <branch>` — the two long items.
+- **Row 2 (metrics):** `<model> | <used>/<total> $<cost> | ctx <pct>% |
+  embo:<stage> | mem:<freshness> | <HH:MM:SS>`.
+
+No `COLUMNS` math was needed — the plain split alone keeps the long items
+off the metrics row. The `embo:auto-refresh` marker is preserved. Covered
+by `plugin/statusline.test.sh`. The format contract is documented in
+`docs/REFERENCE.md` §Statusline so external consumers can parse it.
+
+### Remaining scope (still task 061)
+
+- **Raw Claude Code stdin JSON, saved to a per-session file** — BUILT,
+  committed in `1b513ae`, verified live by <session-monitor> 2026-11-07 (agreed with
+  the <session-monitor> consumer — supersedes the earlier "env-gated stdout JSON mode"
+  idea, which cannot reach <session-monitor>: <session-monitor> sees only the screen via <pane-driver>, not
+  the script's stdout, so a file is required).
+  - **Status:** implemented as `save_cc_stdin()` in `plugin/statusline.sh`,
+    covered by `plugin/statusline.test.sh` (6 cc cases). <session-monitor> measured the
+    committed branch build: 2-row line parses (model/ctx/limit/cost read),
+    `.cc.json` present at the agreed path, 0600, named by <pane-driver>'s session
+    id — confirming <pane-driver>'s id == Claude Code's `session_id`.
+  - **Open follow-up (cross-session promise):** <session-monitor> asked to be pinged
+    when this reaches the INSTALLED version (merged to the shared branch +
+    plugin reloaded in `~/.claude`), not just on the feature branch. The
+    next session must send that ping to the <session-monitor> session after install/merge.
+  - **Auto-propagation caveat (found 2026-11-07):** `~/.claude/statusline.sh`
+    does NOT stay branch-only. The `statusline-refresh.sh` SessionStart
+    hook copies the active plugin's bundled `statusline.sh` over the
+    installed copy whenever they differ and the copy still carries the
+    `# embo:auto-refresh` marker. So while this branch is the active
+    (dogfood) plugin, every new session refreshes the installed statusline
+    to this branch's version — <session-monitor> saw the 2-row line + `.cc.json` from a
+    plain no-`--settings` probe for exactly this reason. Practical effect:
+    the feature is effectively installed already on this machine, ahead of
+    a formal merge. The still-pending formal ping is just to mark a clean,
+    agreed, merged version.
+  - **Confirmed consumer:** <session-monitor> parses embo's statusline. (An earlier
+    message wrongly said it parsed a separate "Claude Code footer"; the
+    owner confirmed the line <session-monitor> reads IS embo's statusline, set in the
+    owner's user settings.)
+  - **Design (agreed):** the statusline writes the raw stdin JSON blob,
+    unchanged, to `${XDG_STATE_HOME:-$HOME/.local/state}/embo/session-state/<session_id>.cc.json`
+    — a SEPARATE file from task 070's own `<session_id>.json` so the two
+    never collide. Atomic write (temp + rename), mode 0600, mtime prune
+    reuses task 070's prune. **Always on** (<session-monitor> needs every session),
+    **but the write must NEVER affect the statusline output or exit code**
+    — errors swallowed, statusline prints regardless.
+  - **Rationale for raw:** <session-monitor> treats every field as optional and many
+    fields are version-dependent / null early (`used_percentage`,
+    `current_usage`), so a raw blob means embo maintains no schema.
+  - **Resolved with <session-monitor> 2026-11-07:** (1) NO redaction — save fully raw
+    (<session-monitor> already shows the dir to its signed-in owner). (2) NO forced
+    `refreshInterval` — <session-monitor> reads staleness from the file's mtime. (3) The
+    path and the `.cc.json` name are a **contract between embo and <session-monitor>**:
+    do not change either without telling <session-monitor> first. (4) 14-day prune is
+    fine — a pruned file just makes <session-monitor> fall back to screen parsing until
+    the next write.
+  - **<session-monitor> confirmed consuming the file 2026-11-07 (post-push):** <session-monitor> now
+    reads the per-session `.cc.json` through its own code on a live probe
+    session — at a gate every value came from the file; on the idle screen
+    the file and the rendered line agreed on model, context, window size
+    and cost. <session-monitor>'s consumer code is NOT yet committed on their side and
+    now depends on the path and name, so the contract in (3) is firm:
+    notify <session-monitor> before changing either.
+  - **Stale-doc note:** the earlier REFERENCE claim that embo also emits a
+    trailing "`<n> tokens`" field was wrong — that field is Claude Code's
+    own footer, never embo's.
+- The **current-focus anchor** (3-level "you are here") and its freshness
+  / decay mechanism, below — the original richer-signal idea, unbuilt.
 
 ## Problem
 

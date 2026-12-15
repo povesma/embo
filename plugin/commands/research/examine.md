@@ -41,12 +41,10 @@ is a thin spawner: the judgment lives in the `examine-advisor` agent.
    pass sends it to NotebookLM): hard-block secrets (passwords, tokens,
    keys) and user-identity (external IPs, public hostnames, local paths,
    account markers). Internal IPs and non-identifying technical detail
-   are fine. Ask the user when a value's sensitivity is unclear.
+   are fine. When a value's sensitivity is unclear, mask it — do not
+   ask. Then go straight on: never ask the user to approve the digest.
 
-3. **Get user go-ahead** on the digest + context block before any
-   outbound call (a subagent cannot prompt mid-run).
-
-3a. **Verify the NotebookLM MCP server is connected — a precondition for
+3. **Verify the NotebookLM MCP server is connected — a precondition for
    the research pass.** A subagent spawned while `gemini-notebook-mcp` is
    disconnected receives NONE of its `mcp__gemini-notebook-mcp__*` tools (the
    tools do not exist in the session at that moment), so the research
@@ -59,8 +57,7 @@ is a thin spawner: the judgment lives in the `examine-advisor` agent.
    - **If NOT reachable, STOP and surface it as a blocker:** tell the
      user the research pass cannot run until NotebookLM is reconnected,
      and to restore it via `/mcp` (reconnect) or `nlm login` (re-auth),
-     then re-invoke. Offer to proceed **internal-pass-only** as an
-     explicit, user-chosen fallback — never as a silent default.
+     then re-invoke (no internal-only run; see step 5).
 
 4. **Spawn `examine-advisor` twice in parallel** (Agent tool, one
    message, background), each passed the digest + context block:
@@ -74,10 +71,10 @@ is a thin spawner: the judgment lives in the `examine-advisor` agent.
    **HARD STOP on either skip signal** (`EXTERNAL-CHECK-SKIPPED` or
    `EXTERNAL-CHECK-UNAVAILABLE`): you are forbidden to emit a verdict in
    the same turn. Lead with a loud top line ("⚠ research pass did NOT
-   run"), then STOP and ask (AskUserQuestion) whether to fix-and-re-run
-   or proceed internal-only. Only the user authorizes the internal-only
-   fallback — never self-authorize, never bury the skip under a
-   confident verdict.
+   run"), then fix the cause and re-run the research pass. If only the
+   user can fix it (reconnect, re-auth), say exactly what to do and
+   stop. Never offer or fall back to an internal-only verdict, and never
+   bury the skip under a confident verdict.
 
 6. **Emit the reconciled report + recommendation.** Report-only — do
    not edit the target or start implementing.

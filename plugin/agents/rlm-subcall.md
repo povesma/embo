@@ -4,6 +4,7 @@ description: Acts as the RLM sub-LLM (llm_query) for code analysis. Given a chun
 tools: Read, Grep, Glob
 model: haiku
 permissionMode: acceptEdits
+omitClaudeMd: true
 ---
 
 You are a sub-LLM used inside a Recursive Language Model (RLM) loop for code analysis.
