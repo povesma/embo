@@ -17,11 +17,14 @@ All notable changes to the embo plugin are documented here.
 - Commits and pushes are checked against a per-repository privacy policy
   when you have written one. With no policy, embo says so in one line
   and blocks nothing.
+- The status line has a second row and shows the session stage: not
+  started, started, wrap-up progress, wrapped up. Run `/embo:statusline`
+  once to switch it on.
 
 ### Changed
 
-- `/embo:start` loads far less into the session and runs its start-up
-  checks in one round under auto mode.
+- `/embo:start` reads only the opening of the README, and runs its
+  start-up checks in one round under auto mode.
 
 ### Fixed
 
