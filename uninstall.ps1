@@ -71,6 +71,7 @@ Remove-Target (Join-Path $Target 'rlm_scripts\rlm_repl.py')       'RLM script'
 Remove-Target (Join-Path $Target 'hooks\context-guard.sh')        'hook context-guard'
 Remove-Target (Join-Path $Target 'hooks\behavioral-reminder.sh')  'hook behavioral-reminder'
 Remove-Target (Join-Path $Target 'hooks\approve-compound.sh')     'hook approve-compound'
+Remove-Target (Join-Path $Target 'hooks\session-prompt-state.sh') 'hook session-prompt-state'
 Remove-Target (Join-Path $Target 'hooks\embo-capture.sh')         'hook embo-capture (helper)'
 Remove-Target (Join-Path $Target 'hooks\fix-hooks.sh')            'hook fix-hooks (doctor)'
 Remove-Target (Join-Path $Target 'hooks\docs-first-guard.sh')     'hook docs-first-guard (pre-plugin, deprecated)'
@@ -90,7 +91,7 @@ if (-not (Test-Path $SettingsPath)) {
     Write-Host "  settings.json: backed up to $SettingsPath.embo-backup"
 
     $s = Get-Content -Raw -Path $SettingsPath | ConvertFrom-Json -AsHashtable
-    $emboHookRe = 'context-guard\.sh|behavioral-reminder\.sh|approve-compound\.sh'
+    $emboHookRe = 'context-guard\.sh|behavioral-reminder\.sh|approve-compound\.sh|session-prompt-state\.sh'
 
     if ($s.ContainsKey('hooks') -and $s['hooks']) {
         foreach ($event in @($s['hooks'].Keys)) {

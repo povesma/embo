@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test harness for cmem_segment() in .claude/statusline.sh.
+# Test harness for cmem_segment() in plugin/statusline.sh.
 # Runs the edge-case matrix from claude-mem observation #10353
 # against the function with mocked curl output.
 #
@@ -8,7 +8,7 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-STATUSLINE="$REPO_ROOT/.claude/statusline.sh"
+STATUSLINE="$REPO_ROOT/plugin/statusline.sh"
 
 if [ ! -f "$STATUSLINE" ]; then
     echo "FAIL: $STATUSLINE not found"

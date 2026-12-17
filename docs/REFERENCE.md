@@ -39,11 +39,11 @@ lives under `plugin/`.
 git clone https://github.com/povesma/embo ~/embo
 cd ~/embo
 
-# 1. RLM script + the bin/ wrapper that runs it as a plain `rlm_repl`
+# 1. RLM script + the bin/ programs the commands and hooks call
 mkdir -p ~/.claude/rlm_scripts ~/.claude/bin
 cp plugin/rlm_scripts/rlm_repl.py ~/.claude/rlm_scripts/
-cp plugin/bin/rlm_repl ~/.claude/bin/
-chmod +x ~/.claude/rlm_scripts/rlm_repl.py ~/.claude/bin/rlm_repl
+cp plugin/bin/* ~/.claude/bin/
+chmod +x ~/.claude/rlm_scripts/rlm_repl.py ~/.claude/bin/*
 
 # 2. Put ~/.claude/bin on PATH (add to ~/.zshrc or ~/.bashrc):
 #    export PATH="$HOME/.claude/bin:$PATH"
@@ -128,7 +128,7 @@ cd $env:USERPROFILE\embo
 
 New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.claude\rlm_scripts","$env:USERPROFILE\.claude\bin","$env:USERPROFILE\.claude\agents","$env:USERPROFILE\.claude\commands\embo","$env:USERPROFILE\.claude\profiles"
 Copy-Item plugin\rlm_scripts\rlm_repl.py "$env:USERPROFILE\.claude\rlm_scripts\"
-Copy-Item plugin\bin\rlm_repl "$env:USERPROFILE\.claude\bin\"
+Copy-Item plugin\bin\* "$env:USERPROFILE\.claude\bin\"
 Copy-Item plugin\agents\*.md "$env:USERPROFILE\.claude\agents\"
 Copy-Item plugin\commands\* "$env:USERPROFILE\.claude\commands\embo\" -Recurse
 Copy-Item plugin\profiles\*.yaml "$env:USERPROFILE\.claude\profiles\"
@@ -148,19 +148,23 @@ paths; add `~/.claude/bin` to PATH.
 embo ships these hooks. **Plugin install registers them automatically**
 (via `hooks/hooks.json`). A **manual install** must register them by
 hand (see below). All require `jq`; all fail open on error (any internal
-failure exits 0, never wedges Claude). Only `main-branch-guard.sh`
-deliberately denies — on a protected branch or a protected push target.
+failure exits 0, never wedges Claude). The table says which hooks
+deliberately refuse something.
 
 | Hook | Event | Purpose | Disable |
 |------|-------|---------|---------|
 | `context-guard.sh` | `UserPromptSubmit` | Warns when context window is ≥ threshold before new dev work | `CONTEXT_GUARD_THRESHOLD=101` in `settings.json` env |
 | `behavioral-reminder.sh` | `UserPromptSubmit` | Injects rule-tag reminders; targeted on criticism, implementation, git requests | `BEHAVIORAL_REMINDER_DISABLED=1` in `settings.json` env |
 | `approve-compound.sh` | `PreToolUse` (Bash) | Auto-approves a Bash command when every subcommand (after stripping redirects/env/wrappers, splitting on `&& \|\| ; \| &`) already matches your `permissions.allow` and none matches `deny`. Also approves embo's own read-only start-up commands, `embo-privacy report` and `embo-next rank`, without an allow rule; add a `deny` rule to block them. Falls through to the normal prompt on anything unparseable; never overrides `deny` or protected-dir checks | Remove the `PreToolUse` matcher |
-| `main-branch-guard.sh` | `PreToolUse` (`Edit\|Write\|NotebookEdit\|Bash`) | Refuses edits and history mutations while a protected branch (`main`/`master`) is checked out, and refuses pushes targeting a protected ref from anywhere; also nudges when the branch does not match the active task. Modes come from the profile (`protected_branch_mode`, `branch_task_mode`: `block`/`warn`/`off`). This is the one hook that deliberately denies (fails open only on internal error). **Best-effort**: Bash is Turing-complete, so wrapped or scripted forms can evade it — pair it with remote branch protection, the real backstop | Set the modes to `off` in your profile, or remove the `PreToolUse` matcher |
+| `main-branch-guard.sh` | `PreToolUse` (`Edit\|Write\|NotebookEdit\|Bash`) | Refuses edits and history mutations while a protected branch (`main`/`master`) is checked out, and refuses pushes targeting a protected ref from anywhere; also nudges when the branch does not match the active task. Modes come from the profile (`protected_branch_mode`, `branch_task_mode`: `block`/`warn`/`off`). **Best-effort**: Bash is Turing-complete, so wrapped or scripted forms can evade it — pair it with remote branch protection, the real backstop | Set the modes to `off` in your profile, or remove the `PreToolUse` matcher |
 | `embo-capture.sh` | (helper, not a registered hook) | Output capture wrapper: approved commands are rewritten through it; full output saved to `tmp/cap/`, small output inline, large output a preview + `[embo-capture]` marker (path + real exit code). Filter-tail pipelines are decomposed (see below) | Remove the `approve-compound.sh` registration |
 | `embo-telemetry-start.sh` | `SessionStart` | Records the session start time (epoch) for duration tracking | Remove the `SessionStart` entry |
 | `embo-telemetry-write.sh` | `Stop` | Writes one per-session telemetry record (tool counts, per-tool breakdown, failed calls, embo commands, profile, duration) to `.claude/embo_state/telemetry/`; sweeps records older than 90 days | Remove the `Stop` telemetry entry |
 | `embo-telemetry-subagent.sh` | `SubagentStop` | Folds a subagent's own tool calls into the session breakdown (a flat parent scan misses them) | Remove the `SubagentStop` entry |
+| `session-identity.sh` | `SessionStart` | Creates the session's state file as "not started"; keeps the stage when a session is resumed or compacted | Remove the `SessionStart` entry |
+| `session-prompt-state.sh` | `UserPromptSubmit` | Names a session after its project on its first `/embo:start`, e.g. `my-app-3f` (in a git worktree `my-app-feat-cart-3f`), unless it already has a name; sets the stage back to "started" when you continue after `/embo:wrapup`; records a headless start | Remove the `UserPromptSubmit` entry |
+| `closing-check.sh` | `Stop` | Sends a turn back once when it offers you a choice in prose instead of a dialog, or shows the `/embo:start` summary without a menu. After `/embo:wrapup` it requires the wrap-up banner and no offer. Never refuses in a headless session. Logs each ending, without its text, to `.claude/embo_state/closing-check.log` | `EMBO_CLOSING_CHECK=off` in `settings.json` env (still logs) |
+| `wrapup-guard.sh` | `PreToolUse` (`AskUserQuestion`) | Refuses a menu in the turn that ends `/embo:wrapup`, until your next prompt | `EMBO_CLOSING_CHECK=off` in `settings.json` env |
 
 ### Hook setup
 
@@ -191,18 +195,35 @@ command containing shell expansion.)
                    "command": "bash ~/.claude/hooks/approve-compound.sh" } ] },
     { "matcher": "Edit|Write|NotebookEdit|Bash",
       "hooks": [ { "type": "command",
-                   "command": "bash ~/.claude/hooks/main-branch-guard.sh" } ] }
+                   "command": "bash ~/.claude/hooks/main-branch-guard.sh" } ] },
+    { "matcher": "AskUserQuestion",
+      "hooks": [ { "type": "command",
+                   "command": "bash ~/.claude/hooks/wrapup-guard.sh" } ] }
   ],
   "UserPromptSubmit": [
     { "hooks": [
         { "type": "command", "command": "bash ~/.claude/hooks/context-guard.sh" },
-        { "type": "command", "command": "bash ~/.claude/hooks/behavioral-reminder.sh" }
+        { "type": "command", "command": "bash ~/.claude/hooks/behavioral-reminder.sh" },
+        { "type": "command", "command": "bash ~/.claude/hooks/session-prompt-state.sh" }
+    ] }
+  ],
+  "SessionStart": [
+    { "hooks": [
+        { "type": "command", "command": "bash ~/.claude/hooks/session-identity.sh" }
+    ] }
+  ],
+  "Stop": [
+    { "hooks": [
+        { "type": "command", "command": "bash ~/.claude/hooks/closing-check.sh" }
     ] }
   ]
 }
 ```
 
 and add `"Bash(~/.claude/hooks/embo-capture.sh *)"` to `permissions.allow`.
+The four session hooks (`session-identity.sh`, `session-prompt-state.sh`,
+`closing-check.sh`, `wrapup-guard.sh`) read the session stage through
+`~/.claude/bin/embo-session-state`, copied in step 1.
 
 **Your allowlist stays yours.** The hook only auto-approves commands
 whose every segment already matches *your* rules. `$(...)`, backticks,
@@ -310,10 +331,9 @@ on the literal ` | ` separator. The layout is stable:
   - `embo:<stage>` leads the row so `<model>` is flanked by a pipe on
     **both** sides (`| model |`) — a consumer matching model with a
     both-sides-pipe regex keeps working.
-  - `embo:<stage>`: session stage — `?` not started (no state file or
-    phase `new`), `▶` started, `✓` wrapped up. Degrades to `?` on any
-    read error or an unsafe session id. Glyphs may fall back to text in
-    a terminal that cannot render them.
+  - `embo:<stage>`: session stage — `○` not started, `▶` started,
+    `wrapup <step>/<total> <label>` while `/embo:wrapup` runs, `✓`
+    wrapped up, `?` when the stage cannot be read.
   - `<model>`: model display name, pipe-flanked.
   - `<used>/<total>`: context tokens used / window size, short form
     (`30K`, `200K`); `?` when unknown.
@@ -321,11 +341,23 @@ on the literal ` | ` separator. The layout is stable:
 
 Stability contract: row order, the ` | ` separator, and each segment's
 position are stable. New segments are appended within their row, never
-inserted mid-row, so a positional parser keeps working. An opt-in
-**machine-readable (JSON) output mode** is possible if a consumer of
-embo's plugin statusline appears, but none is known today (the one
-checked parses Claude Code's own TUI footer, a different line), so it is
-deferred rather than built.
+inserted mid-row, so a positional parser keeps working.
+
+### Session data file
+
+A program that needs the numbers rather than the text can read a file.
+On every redraw the status line saves the JSON it received from Claude
+Code, unchanged, to
+`~/.local/state/embo/session-state/<session_id>.cc.json` (under
+`$XDG_STATE_HOME` when set), readable only by you. It holds what Claude
+Code sends to a status line, such as the working directory, model, cost
+and context use. The path and name are stable.
+
+- **Turn it off:** create an empty file
+  `~/.config/embo/statusline-data-off` (under `$XDG_CONFIG_HOME` when
+  set). Files already saved stay until deleted.
+- **Clean-up:** `/embo:start` deletes session files older than 14 days
+  (`EMBO_SESSION_STATE_PRUNE_DAYS`) once the folder holds 50 or more.
 
 The `mem:` segment = minutes since the most recent claude-mem
 observation, traffic-light colored: green ≤10 min, yellow 11–30,

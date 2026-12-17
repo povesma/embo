@@ -53,6 +53,17 @@ stamp="$(date +%s%N 2>/dev/null)"
 case "$stamp" in *N|"") stamp="$(date +%s)${RANDOM}" ;; esac
 LOG="$SCRATCH_DIR/cap-$$-$stamp.log"
 
+# No place to save (a sandbox can write-protect the folder): run the
+# command as written, without capture. A failed redirect would skip it.
+if ! { : > "$LOG"; } 2>/dev/null; then
+  if [ -n "$FILTER" ]; then
+    bash -c "$CMD" | bash -c "$FILTER"
+    exit "${PIPESTATUS[1]}"
+  fi
+  bash -c "$CMD"
+  exit $?
+fi
+
 if [ -n "$FILTER" ]; then
   # Filter mode: upstream stdout to the log, stderr kept out of the
   # filter path (a real pipe only routes stdout through the filter).

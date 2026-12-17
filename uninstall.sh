@@ -81,6 +81,7 @@ remove_path "$TARGET/hooks/statusline-refresh.sh" "hook statusline-refresh"
 remove_path "$TARGET/hooks/context-guard.sh"      "hook context-guard"
 remove_path "$TARGET/hooks/behavioral-reminder.sh" "hook behavioral-reminder"
 remove_path "$TARGET/hooks/approve-compound.sh"   "hook approve-compound"
+remove_path "$TARGET/hooks/session-prompt-state.sh" "hook session-prompt-state"
 remove_path "$TARGET/hooks/embo-capture.sh"  "hook embo-capture (helper)"
 remove_path "$TARGET/hooks/fix-hooks.sh"     "hook fix-hooks (doctor)"
 remove_path "$TARGET/hooks/docs-first-guard.sh"   "hook docs-first-guard (pre-plugin, deprecated)"
@@ -95,7 +96,7 @@ if [ ! -f "$SETTINGS" ]; then
     echo "  settings.json: not present — nothing to clean"
 elif ! command -v jq >/dev/null 2>&1; then
     echo "  settings.json: jq not found — remove embo entries by hand:"
-    echo "    - hooks referencing ~/.claude/hooks/{context-guard,behavioral-reminder,approve-compound}.sh"
+    echo "    - hooks referencing ~/.claude/hooks/{context-guard,behavioral-reminder,approve-compound,session-prompt-state}.sh"
     echo "    - statusLine pointing at ~/.claude/statusline.sh"
     echo "    - permissions.allow entries: Bash(rlm_repl *),"
     echo "      Bash(python3 ~/.claude/rlm_scripts/rlm_repl.py:*),"
@@ -109,7 +110,7 @@ else
         # permission rules. Each filter is null-safe with // {} / // [].
         jq '
           def embo_cmd: (.command? // "")
-            | test("context-guard\\.sh|behavioral-reminder\\.sh|approve-compound\\.sh");
+            | test("context-guard\\.sh|behavioral-reminder\\.sh|approve-compound\\.sh|session-prompt-state\\.sh");
           (.hooks // {}) as $h
           | .hooks = (
               $h | to_entries

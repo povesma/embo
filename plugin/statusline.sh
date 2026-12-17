@@ -164,9 +164,10 @@ embo_state_segment() {
 }
 
 # --- Save the raw Claude Code stdin JSON to a per-session file ---
-# Contract with the <session-monitor> consumer (do NOT change the path or
-# the `.cc.json` name without telling it): the raw stdin blob is written, unchanged, to
-# $HOME/.local/state/embo/session-state/<session_id>.cc.json so a consumer
+# Documented in docs/REFERENCE.md as a stable interface for external
+# programs: do NOT change the path or the `.cc.json` name. The raw stdin
+# blob is written, unchanged, to
+# $HOME/.local/state/embo/session-state/<session_id>.cc.json so a program
 # that sees only the screen can read structured session data by id. Raw
 # (no reshaping) so embo maintains no schema. Atomic (temp + rename), 0600.
 # Every failure is swallowed — this must NEVER affect the status line.
@@ -255,7 +256,7 @@ ctx_short=$(short_num "$ctx_size")
 # --- Session id (from stdin) for the stage segment ---
 session_id=$(echo "$input" | jq -r '.session_id // ""' 2>/dev/null || true)
 
-# Save the raw stdin JSON for the <session-monitor> consumer (failures swallowed).
+# Save the raw stdin JSON for external programs (failures swallowed).
 save_cc_stdin "$input" "$session_id"
 
 # --- Assemble two rows ---
@@ -282,8 +283,8 @@ row1="$(join_parts \
 
 # Row 2 leads with the embo stage segment so <model> is flanked by a pipe
 # on BOTH sides (`| model |`). An external consumer that matches model
-# with a both-sides-pipe regex (e.g. the session monitor) then keeps
-# working; model is no longer the first, left-pipe-less token.
+# with a both-sides-pipe regex then keeps working; model is no longer
+# the first, left-pipe-less token.
 row2="$(join_parts \
     "$(embo_state_segment "$session_id")" \
     "$(printf "${MAGENTA}%s${RESET}" "$model")" \

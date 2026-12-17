@@ -21,7 +21,7 @@
 
 # Embo hook scripts that get registered as event handlers. embo-capture.sh
 # is intentionally absent: it is a subprocess helper, never registered.
-EMBO_HOOK_TOKENS="approve-compound.sh behavioral-reminder.sh context-guard.sh"
+EMBO_HOOK_TOKENS="approve-compound.sh behavioral-reminder.sh context-guard.sh session-prompt-state.sh"
 
 # Settings files that can carry user-editable hook registrations.
 # Overridable for testing via the SETTINGS_FILES env var.

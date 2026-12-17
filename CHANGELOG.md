@@ -4,6 +4,16 @@ All notable changes to the embo plugin are documented here.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-17
+
+### Fixed
+
+- Sessions started with `/embo:start` are named after your project again,
+  e.g. `my-app-3f`. Claude Code now generates a title from the first
+  message, so they all looked alike. A name you chose stays.
+- Commands that embo approves run when the project folder is
+  write-protected.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added

@@ -303,6 +303,11 @@ if [ "$STANDALONE" = "1" ]; then
             '.hooks.PreToolUse += [{"matcher": "Bash", "hooks": [{"type": "command",
              "command": "bash ~/.claude/hooks/approve-compound.sh"}]}]'
     fi
+    if [ -f "$TARGET/hooks/session-prompt-state.sh" ]; then
+        register_hook session-prompt-state UserPromptSubmit \
+            '.hooks.UserPromptSubmit += [{"hooks": [{"type": "command",
+             "command": "bash ~/.claude/hooks/session-prompt-state.sh"}]}]'
+    fi
 
     # 8. Permissions — allow the read-only commands the workflow relies on.
     RLM_PERMS=(
