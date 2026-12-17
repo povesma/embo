@@ -174,6 +174,92 @@ test_other_prompts_keep_mode() {
   else report no "plain start and a mention do not set headless" "mode=$m"; fi
 }
 
+check_title() { # <name> <expected title or ""> <hook output>
+  local got
+  got="$(printf '%s' "$3" | jq -r '.hookSpecificOutput.sessionTitle // empty' 2>/dev/null)"
+  if [ "$got" = "$2" ]; then report yes "$1"
+  else report no "$1" "expected=[$2] got=[$got]"; fi
+}
+
+start_event() { # <session id> <cwd> [prompt] [session_title]
+  jq -nc --arg i "$1" --arg d "$2" --arg p "${3:-/embo:start}" --arg t "${4:-}" \
+    '{session_id:$i, hook_event_name:"UserPromptSubmit", prompt:$p, cwd:$d}
+     + (if $t == "" then {} else {session_title:$t} end)'
+}
+
+make_repo() { # <folder> — a repo with one commit
+  mkdir -p "$1"
+  git -C "$1" init -q
+  git -C "$1" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
+}
+
+test_start_names_the_session_after_the_project() {
+  make_repo "$TMP/my-app"
+  mkdir -p "$TMP/my-app/src" "$TMP/plain dir"
+  check_title "start names the session after the repo" "my-app-a1" \
+    "$(run_hook "$(start_event a1b2 "$TMP/my-app")")"
+  check_title "a subfolder uses the repo name" "my-app-b2" \
+    "$(run_hook "$(start_event b2c3 "$TMP/my-app/src")")"
+  check_title "outside git the folder name is used" "plain-dir-c3" \
+    "$(run_hook "$(start_event c3d4 "$TMP/plain dir")")"
+}
+
+test_names_have_the_form_of_claude_code_default_names() {
+  mkdir -p "$TMP/2026-02-LuxInnovation" "$TMP/.My_App (old)" "$TMP/Проєкт"
+  check_title "capitals become lower case" "2026-02-luxinnovation-aa" \
+    "$(run_hook "$(start_event aa11 "$TMP/2026-02-LuxInnovation")")"
+  check_title "other characters become single dashes" "my-app-old-ab" \
+    "$(run_hook "$(start_event ab12 "$TMP/.My_App (old)")")"
+  check_title "a non-Latin folder name is kept" "Проєкт-ac" \
+    "$(run_hook "$(start_event ac13 "$TMP/Проєкт")")"
+}
+
+test_worktree_name_has_project_and_worktree() {
+  make_repo "$TMP/shop"
+  git -C "$TMP/shop" worktree add -q "$TMP/wt/feat-cart" -b feat-cart
+  check_title "a worktree is named project-worktree" "shop-feat-cart-d4" \
+    "$(run_hook "$(start_event d4e5 "$TMP/wt/feat-cart")")"
+}
+
+test_existing_names_are_kept() {
+  check_title "a name that is already set is kept" "" \
+    "$(run_hook "$(start_event e5f6 "$TMP" /embo:start "my own name")")"
+  writer baseline f6a7 startup >/dev/null 2>&1
+  writer start f6a7 sha feat/z '~/z' >/dev/null 2>&1
+  check_title "a repeat start does not rename" "" \
+    "$(run_hook "$(start_event f6a7 "$TMP")")"
+}
+
+test_late_start_replaces_only_a_generated_title() {
+  local log="$TMP/log.jsonl"
+  mkdir -p "$TMP/late"
+  printf '%s\n' '{"type":"user","message":{"content":"hi"}}' \
+    '{"type":"ai-title","aiTitle":"Old title","sessionId":"x"}' \
+    '{"type":"ai-title","aiTitle":"Fix the login page","sessionId":"x"}' > "$log"
+  check_title "a generated title is replaced on a late start" "late-ba" \
+    "$(run_hook "$(start_event ba21 "$TMP/late" /embo:start "Fix the login page" \
+        | jq -c --arg l "$log" '.transcript_path = $l')")"
+  check_title "a name of the user's own is kept on a late start" "" \
+    "$(run_hook "$(start_event bb22 "$TMP/late" /embo:start "login work" \
+        | jq -c --arg l "$log" '.transcript_path = $l')")"
+  check_title "a missing conversation log keeps the name" "" \
+    "$(run_hook "$(start_event bc23 "$TMP/late" /embo:start "Fix the login page" \
+        | jq -c '.transcript_path = "/nope.jsonl"')")"
+}
+
+test_other_prompts_do_not_name() {
+  check_title "an ordinary prompt sets no name" "" \
+    "$(run_hook "$(start_event a7b8 "$TMP" "fix the bug")")"
+  check_title "a similar command sets no name" "" \
+    "$(run_hook "$(start_event b8c9 "$TMP" "/embo:statusline")")"
+}
+
+test_start_names_the_session_after_the_project
+test_names_have_the_form_of_claude_code_default_names
+test_worktree_name_has_project_and_worktree
+test_existing_names_are_kept
+test_late_start_replaces_only_a_generated_title
+test_other_prompts_do_not_name
 test_flips_wrapped_up_to_started
 test_headless_prompt_sets_mode
 test_headless_prompt_without_file

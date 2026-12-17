@@ -182,8 +182,8 @@ if ($Standalone) {
     #    ..\rlm_scripts\rlm_repl.py relative to itself).
     New-Item -ItemType Directory -Force -Path (Join-Path $Target 'rlm_scripts'),(Join-Path $Target 'bin') | Out-Null
     Copy-Item (Join-Path $Src 'rlm_scripts\rlm_repl.py') (Join-Path $Target 'rlm_scripts\') -Force
-    Copy-Item (Join-Path $Src 'bin\rlm_repl') (Join-Path $Target 'bin\') -Force
-    Write-Host '  rlm: rlm_repl.py + bin/rlm_repl wrapper'
+    Copy-Item (Join-Path $Src 'bin\*') (Join-Path $Target 'bin\') -Force
+    Write-Host '  rlm: rlm_repl.py + bin/ programs'
 
     # 2. Agents
     New-Item -ItemType Directory -Force -Path (Join-Path $Target 'agents') | Out-Null
@@ -214,7 +214,7 @@ if ($Standalone) {
         Write-Host '  statusline: copied'
     }
 
-    # 7. settings.json — register the 3 real hooks with literal ~/.claude/
+    # 7. settings.json — register the 4 real hooks with literal ~/.claude/
     #    paths (a manual install has no ${CLAUDE_PLUGIN_ROOT}), set
     #    statusLine, add embo permissions. Idempotent on each piece.
     #    Skip hook registration when bash is absent: a registered .sh hook
@@ -242,6 +242,10 @@ if ($Standalone) {
         if (-not (Test-HookCmd $s['hooks']['UserPromptSubmit'] 'behavioral-reminder.sh')) {
             $s['hooks']['UserPromptSubmit'] += @{ hooks = @(@{ type = 'command'; command = 'bash ~/.claude/hooks/behavioral-reminder.sh' }) }
             Write-Host '  settings.json: behavioral-reminder.sh registered'
+        }
+        if (-not (Test-HookCmd $s['hooks']['UserPromptSubmit'] 'session-prompt-state.sh')) {
+            $s['hooks']['UserPromptSubmit'] += @{ hooks = @(@{ type = 'command'; command = 'bash ~/.claude/hooks/session-prompt-state.sh' }) }
+            Write-Host '  settings.json: session-prompt-state.sh registered'
         }
         if (-not (Test-HookCmd $s['hooks']['PreToolUse'] 'approve-compound.sh')) {
             $s['hooks']['PreToolUse'] += @{ matcher = 'Bash'; hooks = @(@{ type = 'command'; command = 'bash ~/.claude/hooks/approve-compound.sh' }) }

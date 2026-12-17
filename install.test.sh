@@ -144,6 +144,13 @@ assert "2: behavioral-reminder registered" \
   "$(jq_true '[.. | .command? // empty] | any(test("behavioral-reminder"))' "$S2"; echo $?)"
 assert "2: approve-compound registered" \
   "$(jq_true '[.. | .command? // empty] | any(test("approve-compound"))' "$S2"; echo $?)"
+assert "2: session-prompt-state registered" \
+  "$(jq_true '[.hooks.UserPromptSubmit[].hooks[].command] | any(test("session-prompt-state"))' "$S2"; echo $?)"
+mkdir -p "$SANDBOX/My App"
+assert "2: the installed hook names a session" \
+  "$(printf '{"session_id":"ab12","prompt":"/embo:start","cwd":"%s"}' "$SANDBOX/My App" \
+     | HOME="$SANDBOX/std" XDG_STATE_HOME="$SANDBOX/std/state" bash "$H2/hooks/session-prompt-state.sh" \
+     | grep -q '"sessionTitle":"my-app-ab"'; echo $?)"
 # embo-capture and fix-hooks are NOT event hooks — must not be registered
 assert "2: embo-capture NOT registered as a hook" \
   "$(jq_true '[.hooks[]?[]?.hooks[]?.command // empty] | any(test("embo-capture")) | not' "$S2"; echo $?)"
@@ -163,7 +170,8 @@ assert "3: statusline-setup wrapper removed" "$(absent "$H2/bin/statusline-setup
 assert "3: statusline removed"         "$(absent "$H2/statusline.sh"; echo $?)"
 assert "3: profiles kept"              "$(exists "$H2/profiles/quality.yaml"; echo $?)"
 assert "3: no embo hook registrations remain" \
-  "$(jq_true '[.. | .command? // empty] | any(test("context-guard|behavioral-reminder|approve-compound")) | not' "$S2"; echo $?)"
+  "$(jq_true '[.. | .command? // empty] | any(test("context-guard|behavioral-reminder|approve-compound|session-prompt-state")) | not' "$S2"; echo $?)"
+assert "3: session-prompt-state hook file removed" "$(absent "$H2/hooks/session-prompt-state.sh"; echo $?)"
 assert "3: rlm_repl permission removed" \
   "$(jq_true '[.permissions.allow[]?] | any(. == "Bash(rlm_repl *)") | not' "$S2"; echo $?)"
 
@@ -212,7 +220,8 @@ assert "5a: refresh exits 0 with no copy present" "$?"
 assert "5a: hook did NOT create a copy (opt-in only)" "$(absent "$H5/statusline.sh"; echo $?)"
 
 # 5b. Stale installed copy -> hook refreshes it to match the bundled one.
-printf 'echo OLD-VERSION\n' > "$H5/statusline.sh"
+#     Only a copy with the marker line counts as stock; see the hook.
+printf '# embo:auto-refresh\necho OLD-VERSION\n' > "$H5/statusline.sh"
 HOME="$SANDBOX/refresh" CLAUDE_PLUGIN_ROOT="$FAKE_PLUGIN" bash "$REFRESH" >/dev/null 2>&1
 assert "5b: refresh exits 0 on stale copy" "$?"
 assert "5b: stale copy was refreshed to bundled content" \

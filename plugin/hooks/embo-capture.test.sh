@@ -224,6 +224,30 @@ assert_contains     "fm large view: marker"  "[embo-capture] filtered view" "$OU
   >/dev/null 2>&1
 assert_eq "fm: missing --b64 usage exit" "64" "$?"
 
+# ---- the folder cannot be written: the command still runs, uncaptured ----
+run_blocked() { # <wrapper args...>
+  ( cd "$SCRATCH" && EMBO_CAPTURE_DIR=blocked/cap bash "$WRAP" "$@" ) 2>/dev/null
+  printf '%s' "$?" > "$RC_FILE"
+}
+
+test_unwritable_folder_still_runs_the_command() {
+  local out
+  out="$(run_blocked --b64 "$(b64 'seq 1 50; exit 7')")"
+  assert_eq "unwritable: exit code kept" "7" "$(rc)"
+  assert_eq "unwritable: whole output printed" "$(seq 1 50)" "$out"
+}
+
+test_unwritable_folder_still_runs_the_filter() {
+  local out
+  out="$(run_blocked --filter-b64 "$(b64 'grep 7')" --b64 "$(b64 'seq 1 10; exit 4')")"
+  assert_eq "unwritable filter: filter exit code" "0" "$(rc)"
+  assert_eq "unwritable filter: filtered output" "7" "$out"
+}
+
+: > "$SCRATCH/blocked"
+test_unwritable_folder_still_runs_the_command
+test_unwritable_folder_still_runs_the_filter
+
 rm -rf "$SCRATCH" "$RC_FILE" "$ERR_FILE"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
