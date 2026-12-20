@@ -141,6 +141,11 @@ description of what happens if chosen — a bare title is not enough.
 Mark a recommended option only when one genuinely is: first, labeled
 "(Recommended)".
 
+The user reads only the box and the lines directly above it; anything
+earlier in the turn is lost. Everything they need to choose (findings,
+the plan, what each option does) goes in the box or directly above it,
+repeated if said earlier.
+
 Text fallback — only when `AskUserQuestion` cannot carry the choice
 (more than 4 options, or the tool unavailable): one option per line,
 `a) <option> — <description>`, kind stated above.
@@ -162,10 +167,12 @@ the choice goes through AskUserQuestion — never prose, never "X or Y":
 state the kind (exclusive: picking one drops the rest / combinable: any
 subset / ordering: all happen, order only), multiSelect true only for
 combinable, EVERY option a concise description, a "(Recommended)" first
-only when one genuinely is. Emitting `ask` for something you could have
-decided is the failure this catches; so is asking whether to continue
-an approved plan — the goal is speed: take the next approved step and
-report.
+only when one genuinely is. Everything the user needs goes in the box or
+directly above it, repeated if said earlier. After a user question,
+answer only that question and end the turn: no box, no menu. Emitting
+`ask` for something you could have decided is the failure this catches;
+so is asking whether to continue an approved plan — the goal is speed:
+take the next approved step and report.
 <!-- /CHECKLIST -->
 
 
@@ -217,39 +224,28 @@ Write so the reader can take each word at face value.
 ### Bash calls: write them plainly, read results from the capture
 
 A PreToolUse hook checks each Bash call against the permission
-allowlist, then a capture wrapper saves the complete output to a file
-and reports the true exit code. Write commands in a shape the hook can
-approve; read results via the markers below.
+allowlist. Write commands in a shape the hook can approve.
 
-- **Approved call**: no approval dialog, output captured to a file.
+- **Approved call**: no approval dialog; the command runs as written.
 - **Unapproved call** (`$(...)`, backticks, `<(...)`, heredoc, or
-  unrecognised segment): approval dialog AND no capture, both at once —
-  avoid by keeping commands simple.
-- **Filtered pipeline**: the wrapper saves the unfiltered upstream
-  output first. If the filter missed something, read that file — do
-  not re-run the command.
-
-**The two markers:**
-
-```
-[embo-capture] truncated — <N> lines, <M> bytes. Full output:
-  <path>  (exit=<code>)
-```
+  unrecognised segment): approval dialog — avoid by keeping commands
+  simple.
+- **Long output**: Claude Code saves it to a file and shows a preview
+  with the file's path. Read that file; do not re-run the command.
+- **Filtered pipeline** (`| grep`, `| head` and similar): when
+  approved, the unfiltered output is saved first and shown with this
+  marker:
 
 ```
 [embo-capture] filtered view — full output:
   <path>  (<N> lines, <M> bytes, upstream exit=<EU>, filter exit=<EF>)
 ```
 
-`exit=`/`upstream exit=` is the true exit code — judge success ONLY by
-it (`filter exit=` is just the filter's own signal, e.g. `grep` exit 1
-= no match). Add nothing for output management — the wrapper captures
-automatically; a marker means the command already ran, so read the
-file, don't re-run. Without a marker, a pipe masks failure, so prefer
+`upstream exit=` is the true exit code — judge success ONLY by it
+(`filter exit=` is just the filter's own signal, e.g. `grep` exit 1 =
+no match). If the filter missed something, read the file — do not
+re-run the command. Without a marker, a pipe masks failure, so prefer
 `&&` over `;` when an earlier segment's failure must stop the chain.
-**Fallback when the hook is broken:** large output inline with no
-marker means capture isn't running — tell the user and redirect
-manually (`cmd > tmp/out.log 2>&1`, then Read it) until fixed.
 
 <!-- RULE:AVOID-APPROVAL -->
 ### Keep commands simple to avoid approval prompts
@@ -384,9 +380,10 @@ respect that.
   not silent completion either — every turn closes with the next
   move(s) as a structured block (RULE:CLEAR-OPTIONS), never a prose
   "X or Y?". Do clear in-scope steps, then present what follows.
-  The one exception is the `/embo:wrapup` turn: it ends with the
-  wrap-up banner and offers nothing, because the session is over.
-  A headless session is the other exception (RULE:HEADLESS).
+  Exceptions: a turn that answers the user's question answers only
+  that question and ends, with no box; the `/embo:wrapup` turn ends
+  with the wrap-up banner, because the session is over; a headless
+  session (RULE:HEADLESS).
 
 <!-- RULE:HEADLESS -->
 ### A headless session has no human to answer

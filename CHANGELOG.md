@@ -4,6 +4,21 @@ All notable changes to the embo plugin are documented here.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-20
+
+### Changed
+
+- When you ask a question, Claude answers it and stops, with no menu.
+  When it offers a choice, everything you need is next to the question.
+
+### Fixed
+
+- Tool calls no longer get slower as a session grows long.
+- In auto mode, ordinary commands no longer cause other actions sent
+  with them to be refused.
+- The privacy check stops with an error when one of its steps fails,
+  instead of passing.
+
 ## [0.5.1] - 2026-12-17
 
 ### Fixed

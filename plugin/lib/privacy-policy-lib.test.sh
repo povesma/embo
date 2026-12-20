@@ -912,6 +912,60 @@ range_repo() {
   git -C "$repo" update-ref refs/remotes/origin/main HEAD
 }
 
+# Puts a <tool> first on PATH that dies of a bus error, as grep did under
+# macOS /bin/bash 3.2 partway through a long push check.
+stub_crash() {
+  mkdir -p "$TMP/crash"
+  printf '%s\n' '#!/usr/bin/env bash' 'kill -BUS $$' > "$TMP/crash/$1"
+  chmod +x "$TMP/crash/$1"
+  CRASH_OLD_PATH="$PATH"
+  PATH="$TMP/crash:$PATH"
+}
+
+unstub_crash() {
+  PATH="$CRASH_OLD_PATH"
+  rm -rf "$TMP/crash"
+}
+
+test_push_crashing_grep_fails_loudly() {
+  local repo="$TMP/r-grep-crash"
+  range_repo "$repo" 'private-terms:' '  - zebra-codename'
+  stage_file "$repo" x.txt "zebra-codename"
+  commit_all "$repo" "work"
+  stub_crash grep
+  check_push_in "$repo" --remote origin --range origin/main..HEAD
+  unstub_crash
+  assert_eq "grep crash: check fails, not passes" "2" "$RC"
+  assert_contains "grep crash: names the step" "could not run the check: secret-format" "$ERR"
+}
+
+test_push_crashing_awk_fails_loudly() {
+  local repo="$TMP/r-awk-crash"
+  range_repo "$repo" 'private-terms:' '  - zebra-codename'
+  stage_file "$repo" x.txt "zebra-codename"
+  commit_all "$repo" "work"
+  stub_crash awk
+  check_push_in "$repo" --remote origin --range origin/main..HEAD
+  unstub_crash
+  assert_eq "awk crash: check fails, not passes" "2" "$RC"
+  assert_contains "awk crash: names the step" "could not read the added lines" "$ERR"
+}
+
+test_push_scan_prints_progress() {
+  local repo="$TMP/r-progress" i
+  range_repo "$repo"
+  for i in 1 2 3 4 5; do
+    stage_file "$repo" "f$i.txt" "line $i"
+    commit_all "$repo" "commit $i"
+  done
+  PPL_PUSH_PROGRESS_EVERY=2
+  check_push_in "$repo" --remote origin --range origin/main..HEAD
+  PPL_PUSH_PROGRESS_EVERY=50
+  assert_eq "progress: check passes" "0" "$RC"
+  assert_contains "progress: first line" "scanned 2 of 5 commits" "$ERR"
+  assert_contains "progress: second line" "scanned 4 of 5 commits" "$ERR"
+}
+
 test_push_range_checks_each_commit() {
   local repo="$TMP/r-each" c2
   range_repo "$repo" 'author-email: ^fixture@example\.invalid$' \
@@ -1642,6 +1696,9 @@ test_scan_reports_progress() {
 }
 
 TESTS=(
+  test_push_crashing_grep_fails_loudly
+  test_push_crashing_awk_fails_loudly
+  test_push_scan_prints_progress
   test_scan_finds_old_leaks_with_full_hashes
   test_scan_range_limits_the_walk
   test_scan_without_policy_checks_formats

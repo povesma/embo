@@ -228,6 +228,10 @@ test_invalid_jsonl_lines_skipped() {
   printf 'not a json line\n' >> "$P/transcript.jsonl"
   printf '{"message":{"role":"assistant","content":\n' \
     >> "$P/transcript.jsonl"
+  printf '{"message":{"role":"assistant","content":[{"type":"text","text":null}]}}\n' \
+    >> "$P/transcript.jsonl"
+  printf '{"message":{"role":"user","content":["odd"]}}\n' \
+    >> "$P/transcript.jsonl"
   jq -c -n --arg t "[correction] after invalid" \
     '{message: {role: "assistant", content: [{type: "text", text: $t}]}}' \
     >> "$P/transcript.jsonl"
@@ -419,6 +423,25 @@ test_multiple_rejections_one_acknowledged_one_not() {
   esac
 }
 
+test_long_session_is_fast() {
+  # The hook runs after every tool call, so its time must not grow with
+  # one process per transcript line or per saved correction.
+  local P start took; P="$(make_project)"
+  jq -c -n 'range(3000) | {message: {role: "assistant",
+    content: [{type: "text", text: "reply \(.)"}]}}' > "$P/transcript.jsonl"
+  jq -c -n '{message: {role: "assistant",
+    content: [{type: "text", text: "[correction] the last rule"}]}}' \
+    >> "$P/transcript.jsonl"
+  jq -c -n 'range(500) | {rule: "old \(.)", hash: "h\(.)"}' \
+    > "$P/.claude/corrections.jsonl"
+  start=$SECONDS
+  recapture "$P" "s" "PostToolUse" >/dev/null
+  took=$((SECONDS - start))
+  assert_eq "new rule added to the 500 saved" 501 "$(records_in "$P")"
+  assert_eq "3000 lines in under 3 seconds" yes \
+    "$([ "$took" -lt 3 ] && echo yes || echo "no: ${took}s")"
+}
+
 # ---- Runner ---------------------------------------------------------
 
 TESTS=(
@@ -441,6 +464,7 @@ TESTS=(
   test_multiline_rejection_note_stored_verbatim
   test_rejection_lookahead_ignores_marker_after_next_user_turn
   test_multiple_rejections_one_acknowledged_one_not
+  test_long_session_is_fast
 )
 
 for t in "${TESTS[@]}"; do

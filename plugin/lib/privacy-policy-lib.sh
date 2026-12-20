@@ -336,18 +336,30 @@ ppl_check_gitignore() {
 
 # Loads the added lines of a -U0 diff into the parallel arrays
 # PPL__AF (file), PPL__AL (new line number) and PPL__AC (content).
+# A crashed awk would otherwise look like a diff with no added lines.
 ppl__load_added() {
-  local rec rest tab
+  local rec rest tab recs
   tab="$(printf '\t')"
   PPL__AF=()
   PPL__AL=()
   PPL__AC=()
+  if ! recs="$(printf '%s\n' "$1" | ppl__added_records)"; then
+    ppl__note "could not read the added lines (awk failed); the check did not run"
+    return 2
+  fi
+  [ -n "$recs" ] || return 0
   while IFS= read -r rec; do
     PPL__AF[${#PPL__AF[@]}]="${rec%%"$tab"*}"
     rest="${rec#*"$tab"}"
     PPL__AL[${#PPL__AL[@]}]="${rest%%"$tab"*}"
     PPL__AC[${#PPL__AC[@]}]="${rest#*"$tab"}"
-  done < <(printf '%s\n' "$1" | awk '
+  done <<EOF
+$recs
+EOF
+}
+
+ppl__added_records() {
+  awk '
     /^diff --git / { inhunk = 0; file = ""; next }
     !inhunk && /^\+\+\+ / {
       file = substr($0, 5)
@@ -357,13 +369,14 @@ ppl__load_added() {
     }
     /^@@ / { inhunk = 1; split($3, a, ","); line = substr(a[1], 2) + 0; next }
     inhunk && /^\+/ { print file "\t" line "\t" substr($0, 2); line++ }
-  ')
+  '
 }
 
 # ppl__scan_added <check> <blocking 1|0> <i|s> <pattern>... — one grep
-# over all added lines; reports each matching line once.
+# over all added lines; reports each matching line once. Returns 2 when
+# grep fails (exit above 1): a crashed grep must never read as "no match".
 ppl__scan_added() {
-  local check="$1" block="$2" icase="$3" row p
+  local check="$1" block="$2" icase="$3" row p out rc
   local args=()
   shift 3
   [ $# -gt 0 ] || return 0
@@ -375,11 +388,20 @@ ppl__scan_added() {
     args[${#args[@]}]="-e"
     args[${#args[@]}]="$p"
   done
+  out="$(printf '%s\n' "${PPL__AC[@]}" | grep "${args[@]}")"
+  rc=$?
+  if [ "$rc" -gt 1 ]; then
+    ppl__note "could not run the check: $check (grep exit $rc); the check did not run"
+    return 2
+  fi
+  [ -n "$out" ] || return 0
   while IFS= read -r row; do
     row="${row%%:*}"
     ppl__finding "${PPL__AF[row - 1]}" "${PPL__AL[row - 1]}" "$check" "$block" \
       "${PPL__AC[row - 1]}"
-  done < <(printf '%s\n' "${PPL__AC[@]}" | grep "${args[@]}")
+  done <<EOF
+$out
+EOF
 }
 
 # Home folders with a real-looking user name; "<you>" or "$USER"
@@ -399,12 +421,12 @@ PPL_HASH_PATTERN='(^|[^0-9a-f])[0-9a-f]{40}([^0-9a-f]|$)'
 ppl__scan_content() {
   local sfx="${1:-}" hash_block=0
   [ "$PPL_COMMIT_HASHES" = block ] && hash_block=1
-  ppl__scan_added "secret-format$sfx" 1 s "${PPL_SECRET_PATTERNS[@]}"
+  ppl__scan_added "secret-format$sfx" 1 s "${PPL_SECRET_PATTERNS[@]}" || return 2
   if [ "${#PPL_PRIVATE_TERMS[@]}" -gt 0 ]; then
-    ppl__scan_added "private-term$sfx" 1 i "${PPL_PRIVATE_TERMS[@]}"
+    ppl__scan_added "private-term$sfx" 1 i "${PPL_PRIVATE_TERMS[@]}" || return 2
   fi
-  ppl__scan_added "home-path$sfx" 1 s "${PPL_HOME_PATTERNS[@]}"
-  ppl__scan_added "commit-hash$sfx" "$hash_block" s "$PPL_HASH_PATTERN"
+  ppl__scan_added "home-path$sfx" 1 s "${PPL_HOME_PATTERNS[@]}" || return 2
+  ppl__scan_added "commit-hash$sfx" "$hash_block" s "$PPL_HASH_PATTERN" || return 2
 }
 
 # Loads free text (a commit message, a PR body) as numbered lines under
@@ -467,8 +489,8 @@ ppl_check_commit() {
   ppl_check_gitignore || return 2
   diff="$(git -c core.quotePath=false diff --cached -U0 --no-color \
     --no-ext-diff --diff-filter=ACMR)" || return 2
-  ppl__load_added "$diff"
-  ppl__scan_content
+  ppl__load_added "$diff" || return 2
+  ppl__scan_content || return 2
   ppl__check_author_email || return 2
   [ "$PPL__BLOCK" = 1 ] && return 1
   return 0
@@ -645,6 +667,7 @@ ppl__check_remote_state() {
 # blocking, or no policy), 1 (blocking finding) or 2 (internal error).
 ppl_check_push() {
   local remote="" url="" label commits msgtext m body key="" c nl="$PPL__NL"
+  local total n=0 start
   PPL__RANGES=()
   PPL__NEWS=()
   PPL__MSGS=()
@@ -692,13 +715,19 @@ ppl_check_push() {
   ppl__check_remote_allowed "$url" "$label"
   ppl__check_remote_state "$url" "$label"
   ppl__check_first_push_hooks "$label"
+  total="$(printf '%s\n' "$commits" | grep -c .)"
+  start=$SECONDS
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     ppl__scan_commit "$c" || return 2
+    n=$((n + 1))
+    if [ $((n % PPL_PUSH_PROGRESS_EVERY)) -eq 0 ]; then
+      ppl__note "scanned $n of $total commits ($((SECONDS - start))s)"
+    fi
   done <<EOF
 $commits
 EOF
-  ppl__scan_messages
+  ppl__scan_messages || return 2
   [ "$PPL__BLOCK" = 1 ] && return 1
   [ -n "$key" ] && ppl_once_set "$key"
   ppl_first_push_marker set
@@ -748,7 +777,7 @@ ppl__scan_messages() {
   [ "${#PPL__MSGTEXTS[@]}" -gt 0 ] || return 0
   for m in "${PPL__MSGTEXTS[@]}"; do
     ppl__load_text "message" "$m"
-    ppl__scan_content
+    ppl__scan_content || return 2
   done
 }
 
@@ -774,7 +803,7 @@ ppl_check_text() {
   ppl_read_policy || return 0
   PPL__BLOCK=0
   ppl__collect_messages || return 2
-  ppl__scan_messages
+  ppl__scan_messages || return 2
   [ "$PPL__BLOCK" = 1 ] && return 1
   return 0
 }
@@ -845,12 +874,12 @@ ppl__scan_commit() {
     ppl__check_names "$names" " in commit $short"
     diff="$(git -c core.quotePath=false diff-tree -p -U0 --no-color \
       --no-ext-diff --no-commit-id --root --diff-filter=ACMR "$c")" || return 2
-    ppl__load_added "$diff"
-    ppl__scan_content " in commit $short"
+    ppl__load_added "$diff" || return 2
+    ppl__scan_content " in commit $short" || return 2
   fi
   msg="$(git log -1 --format=%B "$c")" || return 2
   ppl__load_text "commit $short message" "$msg"
-  ppl__scan_content
+  ppl__scan_content || return 2
   if [ -n "$PPL_AUTHOR_EMAIL" ]; then
     email="$(git log -1 --format=%ae "$c")" || return 2
     if ! ppl__match_icase "$email" "^($PPL_AUTHOR_EMAIL)\$"; then
@@ -902,6 +931,8 @@ ppl_install_hooks() {
 
 # A progress line every this many commits during a history scan.
 PPL_SCAN_PROGRESS_EVERY=200
+# The same for the commits of one push.
+PPL_PUSH_PROGRESS_EVERY=50
 
 # ppl_scan_history [<rev-list arguments>...] — manual leak search over
 # commits already made (default: every commit, --all). Never run from a
