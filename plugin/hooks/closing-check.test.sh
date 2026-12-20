@@ -41,6 +41,8 @@ assert_eq "end: question earlier, statement last" "statement" \
 assert_eq "end: question while background runs" "waiting" \
   "$(ending_type $'Scout is running.\n\nShall I wait?' 1)"
 assert_eq "end: empty message" "statement" "$(ending_type '' 0)"
+ANSWER=$'Objection-check: n/a.\n\nThe release can hold two items.\n\n1. Faster correction hook: done.\n2. Question-box rule: open.'
+assert_eq "end: answer to a user question, no box" "statement" "$(ending_type "$ANSWER" 0)"
 
 # ---- refusal_json ----
 assert_eq "refuse: prose-choice" "block" \
@@ -58,6 +60,8 @@ assert_eq "summary: start summary detected" "yes" "$(is_start_summary "$SUMMARY"
 assert_eq "summary: plain answer is not one" "no" "$(is_start_summary 'The branch is pushed.')"
 assert_eq "summary: one section name is not enough" "no" \
   "$(is_start_summary 'System status is fine; the recent activity is a merge.')"
+assert_eq "answer: ends with no box and is not sent back" "" \
+  "$(refusal_json "$(ending_type "$ANSWER" 0)" false on)$(menu_refusal_json "$ANSWER" statement no false on)"
 
 _TX="$(mktemp -d)"
 tx_prompt() { jq -nc --arg t "$2" '{type:"user", message:{role:"user", content:$t}}' >> "$1"; }

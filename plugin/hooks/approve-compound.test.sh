@@ -307,15 +307,15 @@ assert_eq "deny wins over tail strip" "deny" \
   "$(printf '%s' "$_OUT5" | jq -r '.hookSpecificOutput.permissionDecision')"
 rm -rf "$_TMPH5"
 
-# ---- 2.1/2.2 allow-listed plain command is wrapped ----
+# ---- 2.1/2.2 allow-listed plain command is allowed, not rewritten ----
 _TC1="$(mktemp -d)"; mkdir -p "$_TC1/.claude"
 printf '{"permissions":{"allow":["Bash(ls *)","Bash(embo-capture *)"]}}' \
   > "$_TC1/.claude/settings.json"
 _O="$(HOME="$_TC1" run_hook '{"tool_name":"Bash","tool_input":{"command":"ls -la"},"cwd":"/nope"}')"
 assert_eq "wrap: plain allowed -> allow" "allow" \
   "$(printf '%s' "$_O" | jq -r '.hookSpecificOutput.permissionDecision')"
-assert_eq "wrap: plain allowed -> embo-capture cmd" "$(wrap_cmd 'ls -la')" \
-  "$(printf '%s' "$_O" | jq -r '.hookSpecificOutput.updatedInput.command')"
+assert_eq "wrap: plain allowed -> not rewritten" "null" \
+  "$(printf '%s' "$_O" | jq -r '.hookSpecificOutput.updatedInput.command // "null"')"
 rm -rf "$_TC1"
 
 # ---- 2.3/2.4 ordering: strip tail FIRST, then consider wrapping ----
@@ -331,12 +331,12 @@ assert_eq "order: strip, survivor redirected -> not wrapped" \
   "$(printf '%s' "$_O" | jq -r '.hookSpecificOutput.updatedInput.command')"
 rm -rf "$_TC2"
 
-# strip a NON-redirect tail, survivor has no redirect -> wrapped
+# strip a NON-redirect tail, survivor is a test command -> not rewritten
 _TC2b="$(mktemp -d)"; mkdir -p "$_TC2b/.claude"
-printf '{"permissions":{"allow":["Bash(ls *)","Bash(embo-capture *)"]}}' \
+printf '{"permissions":{"allow":["Bash(npm test *)","Bash(embo-capture *)"]}}' \
   > "$_TC2b/.claude/settings.json"
-_O="$(HOME="$_TC2b" run_hook '{"tool_name":"Bash","tool_input":{"command":"ls -la; echo \"exit=$?\""},"cwd":"/nope"}')"
-assert_eq "order: strip then wrap survivor" "$(wrap_cmd 'ls -la')" \
+_O="$(HOME="$_TC2b" run_hook '{"tool_name":"Bash","tool_input":{"command":"npm test; echo \"exit=$?\""},"cwd":"/nope"}')"
+assert_eq "order: strip, survivor not rewritten" "npm test" \
   "$(printf '%s' "$_O" | jq -r '.hookSpecificOutput.updatedInput.command')"
 rm -rf "$_TC2b"
 
@@ -386,40 +386,6 @@ assert_eq "deny wins over wrap" "deny" \
   "$(printf '%s' "$_O" | jq -r '.hookSpecificOutput.permissionDecision')"
 rm -rf "$_TC7"
 
-# ---- 029/1.1 compound wrap eligibility ----
-# should_wrap <command> -> "yes" | "no"
-# Compounds of non-interactive segments are wrapped; backgrounding
-# (trailing &) and any interactive segment disqualify.
-
-assert_eq "wrap: && chain"          "yes" "$(should_wrap 'ls && pwd')"
-assert_eq "wrap: ; chain"           "yes" "$(should_wrap 'ls ; pwd')"
-assert_eq "wrap: || chain"          "yes" "$(should_wrap 'true || pwd')"
-assert_eq "wrap: pipeline"          "yes" "$(should_wrap 'ls | grep x')"
-assert_eq "wrap: mixed chain+pipe"  "yes" "$(should_wrap 'ls && pwd | grep x')"
-assert_eq "nowrap: trailing & (bg)" "no"  "$(should_wrap 'sleep 5 &')"
-assert_eq "nowrap: compound bg"     "no"  "$(should_wrap 'ls && sleep 5 &')"
-assert_eq "nowrap: | less tail"     "no"  "$(should_wrap 'make | less')"
-assert_eq "nowrap: | python3 tail"  "no"  "$(should_wrap 'ls | python3')"
-assert_eq "nowrap: interactive 1st" "no"  "$(should_wrap 'ssh host && ls')"
-assert_eq "nowrap: interactive mid" "no"  "$(should_wrap 'ls && vim x && pwd')"
-
-# ---- 029/1.2 opt-outs hold for compounds ----
-# Redirect, unsafe construct, and re-entrancy must disqualify a
-# compound from wrapping exactly as they do a simple command.
-
-assert_eq "nowrap: compound redirect"    "no" \
-  "$(should_wrap 'ls && pwd > tmp/x.log')"
-assert_eq "nowrap: compound 2>&1"        "no" \
-  "$(should_wrap 'ls 2>&1 | grep x')"
-assert_eq "nowrap: compound cmd subst"   "no" \
-  "$(should_wrap 'echo $(whoami) && ls')"
-assert_eq "nowrap: compound backtick"    "no" \
-  "$(should_wrap 'ls && echo `id`')"
-assert_eq "nowrap: compound heredoc"     "no" \
-  "$(should_wrap 'cat <<EOF && ls')"
-assert_eq "nowrap: compound re-entrant"  "no" \
-  "$(should_wrap "$(wrap_cmd 'ls && pwd')")"
-
 # ---- 029/2.1 strip leading `env` wrapper ----
 # `env [flags] [NAME=VALUE ...] cmd args` must normalize to `cmd args`
 # so the real head matches its allow-rule. Bare `env` -> empty
@@ -442,28 +408,9 @@ assert_eq "env: bare -> empty"    "" \
 assert_eq "env: keeps cmd args"   "npx --prefix tests playwright test" \
   "$(normalize_subcommand 'env P_A=/tmp/x P_B=dev npx --prefix tests playwright test')"
 
-# ---- 029/9.2 backgrounding & anywhere; dangling operators (G3+G4) ----
-# A backgrounding & in any position disqualifies wrapping (capture of
-# a detached job is undefined). Dangling trailing operators would make
-# bash -c fail on syntax; leave them unwrapped.
+# ---- 029/9.3 sudo is not stripped ----
+# An allow-rule for `cmd` must not authorize `sudo cmd`.
 
-assert_eq "nowrap: & then comment"   "no"  "$(should_wrap 'sleep 5 & # start')"
-assert_eq "nowrap: & mid (a & b)"    "no"  "$(should_wrap 'sleep 5 & echo done')"
-assert_eq "nowrap: dangling &&"      "no"  "$(should_wrap 'ls &&')"
-assert_eq "nowrap: dangling ||"      "no"  "$(should_wrap 'pwd ||')"
-assert_eq "nowrap: dangling |"       "no"  "$(should_wrap 'ls |')"
-assert_eq "wrap: trailing ; ok"      "yes" "$(should_wrap 'ls ;')"
-assert_eq "wrap: |& still wraps"     "yes" "$(should_wrap 'ls |& grep x')"
-
-# ---- 029/9.3 sudo never wrapped (G5) ----
-# sudo may prompt for a password (no TTY under bash -c -> hang) and
-# its child may be interactive. Wrap-side opt-out only: sudo is NOT
-# stripped in normalize_subcommand — an allow-rule for `cmd` must not
-# authorize `sudo cmd`.
-
-assert_eq "nowrap: sudo simple"      "no" "$(should_wrap 'sudo ls')"
-assert_eq "nowrap: sudo interactive" "no" "$(should_wrap 'sudo ssh host')"
-assert_eq "nowrap: sudo in compound" "no" "$(should_wrap 'ls && sudo make install')"
 assert_eq "norm: sudo NOT stripped"  "sudo ls" "$(normalize_subcommand 'sudo ls')"
 
 # ---- 029/9.1 glued env flags (G2) ----
@@ -569,8 +516,7 @@ assert_eq "ft: quoted pipe"       "" \
 # ---- 030/3.1 final_command: rewrite selection ----
 # final_command <command> -> the command main should emit:
 #   filter pipeline  -> EMBO_CAPTURE_CMD --filter-b64 <b64f> --b64 <b64u>
-#   wrap-eligible    -> EMBO_CAPTURE_CMD --b64 <b64cmd>   (existing)
-#   ineligible       -> unchanged
+#   anything else    -> unchanged, whatever the command is
 wrapf_cmd() { # <upstream> <filter-chain>
   printf '%s --filter-b64 %s --b64 %s' \
     "$EMBO_CAPTURE_CMD" "$(b64 "$2")" "$(b64 "$1")"
@@ -582,13 +528,24 @@ assert_eq "fc: filter pipeline" \
 assert_eq "fc: multi-filter chain" \
   "$(wrapf_cmd 'kubectl get pods' 'grep x | head -5')" \
   "$(final_command 'kubectl get pods | grep x | head -5')"
-assert_eq "fc: compound whole-wrap" \
-  "$(wrap_cmd 'ls && pwd')" "$(final_command 'ls && pwd')"
-assert_eq "fc: simple whole-wrap" \
-  "$(wrap_cmd 'ls -la')" "$(final_command 'ls -la')"
-assert_eq "fc: grep -q whole-wrap" \
-  "$(wrap_cmd 'git log | grep -q fix')" \
-  "$(final_command 'git log | grep -q fix')"
+assert_eq "fc: compound unchanged" 'ls && pwd' "$(final_command 'ls && pwd')"
+assert_eq "fc: simple unchanged" 'ls -la' "$(final_command 'ls -la')"
+assert_eq "fc: grep -q unchanged" \
+  'git log | grep -q fix' "$(final_command 'git log | grep -q fix')"
+
+test_no_command_type_is_rewritten() {
+  local c
+  for c in 'npm test' 'npm run build' 'npm --prefix web run test:unit' 'pnpm test' \
+           'yarn build' 'npx playwright test' 'npx --prefix tests vitest run' 'pytest -q' \
+           'go test ./...' 'cargo build' 'make' './gradlew check' 'mvn verify' \
+           'vendor/bin/phpunit' 'docker compose build web' 'cd web && npm test' 'env CI=1 npm test' \
+           'ls tests' 'git log --grep=test' 'npm ls' 'go version' 'docker ps' \
+           'cat Makefile' 'rg pytest src'; do
+    assert_eq "fc: unchanged: $c" "$c" "$(final_command "$c")"
+  done
+}
+
+test_no_command_type_is_rewritten
 assert_eq "fc: backgrounded unchanged" \
   'sleep 5 &' "$(final_command 'sleep 5 &')"
 assert_eq "fc: interactive tail unchanged" \

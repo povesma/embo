@@ -53,6 +53,10 @@ assert_contains "checklist mandates AskUserQuestion" \
   "AskUserQuestion" "$OUT"
 assert_contains "checklist keeps decide-first test" \
   "obvious best answer" "$OUT"
+assert_contains "checklist: everything the user needs is in or directly above the box" \
+  "directly above it" "$OUT"
+assert_contains "checklist: a user question gets only an answer and no box" \
+  "answer only that question" "$OUT"
 
 # A SECOND CHECKLIST block (RESTATE-CORRECTION) is also extracted from
 # start.md and injected every turn — the hook captures every

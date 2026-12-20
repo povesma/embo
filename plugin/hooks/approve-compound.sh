@@ -457,49 +457,6 @@ is_interactive_head() {
   echo "no"
 }
 
-# should_wrap <command> -> "yes" | "no"
-# Wrap an allowed command (simple OR compound: && || ; |) for output
-# capture UNLESS:
-#  - it is already an embo-capture call (re-entrancy guard, FIRST),
-#  - it already redirects (model owns its output target),
-#  - it contains an unsafe construct,
-#  - it is backgrounded (trailing &): async capture is undefined,
-#  - any segment's head is interactive/streaming: wrapping buffers
-#    output, which would hang that segment.
-should_wrap() {
-  local cmd="$1"
-  case "$cmd" in
-    *embo-capture.sh\ *) echo "no"; return ;;      # re-entrancy guard
-  esac
-  [ "$(has_redirect "$cmd")" = "yes" ] && { echo "no"; return; }
-  [ "$(is_unsafe "$cmd")" = "bail" ] && { echo "no"; return; }
-  # backgrounding & in ANY position, and dangling trailing operators
-  # (checked on the raw string — the split below eats & as a
-  # separator). Redirects are excluded above, so the only legitimate
-  # & forms left are && and |&; remove those, any survivor & is a
-  # backgrounding job.
-  local t; t="$(printf '%s' "$cmd" | sed -E 's/[[:space:]]+$//')"
-  case "$t" in
-    *'&&'|*'||'|*'|') echo "no"; return ;;   # dangling operator
-  esac
-  case "$(printf '%s' "$t" | sed -E 's/&&|\|&//g')" in
-    *'&'*) echo "no"; return ;;              # backgrounding &
-  esac
-  local seg
-  while IFS= read -r seg; do
-    [ -z "$seg" ] && continue
-    [ "$(is_interactive_head "$(normalize_subcommand "$seg")")" = "yes" ] \
-      && { echo "no"; return; }
-  done <<< "$(split_subcommands "$cmd")"
-  echo "yes"
-}
-
-# wrap_command <command> -> <wrapper> --b64 <base64-of-command>
-wrap_command() {
-  printf '%s --b64 %s' "$EMBO_CAPTURE_CMD" \
-    "$(printf '%s' "$1" | base64 | tr -d '\n')"
-}
-
 # --- 030 filter-triggered capture: detection ---
 
 # Trailing pipeline segments with these heads are pure output filters;
@@ -599,19 +556,15 @@ wrap_filter_command() {
 }
 
 # final_command <command> -> the command main emits for an allowed
-# call: filter decomposition first, else whole-command wrap, else
-# unchanged. Authorization is decide()'s job — this only picks the
-# execution shape.
+# call: a filtered pipeline is split so its unfiltered output is saved;
+# anything else is unchanged, because a rewrite makes auto mode refuse
+# parallel calls. Authorization is decide()'s job.
 final_command() {
   local cmd="$1" det
   det="$(split_filter_tail "$cmd")"
   if [ -n "$det" ]; then
     wrap_filter_command "$(printf '%s\n' "$det" | sed -n 1p)" \
       "$(printf '%s\n' "$det" | sed -n 2p)"
-    return
-  fi
-  if [ "$(should_wrap "$cmd")" = "yes" ]; then
-    wrap_command "$cmd"
     return
   fi
   printf '%s' "$cmd"
@@ -654,9 +607,8 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
       jq -n --arg r "$REASON" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
       ;;
     allow)
-      # Order: tail already stripped; now pick the execution shape for
-      # the survivor: filter decomposition, whole-command wrap, or
-      # unchanged (final_command applies all eligibility rules).
+      # Order: tail already stripped; final_command picks the execution
+      # shape for the survivor.
       FINAL="$(final_command "$STRIPPED")"
       if [ "$FINAL" != "$CMD" ]; then
         jq -n --arg c "$FINAL" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow",updatedInput:{command:$c}}}'
